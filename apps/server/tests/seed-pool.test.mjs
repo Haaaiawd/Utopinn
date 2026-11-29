@@ -299,13 +299,12 @@ test('file entries publish whole via link and never clobber user content; dryRun
     assert.ok(!fs.existsSync(freshDirs.root), 'dryRun must not create the account tree');
 });
 
-test('service: createUserFromOAuth provisions the full starter payload — scaffold card + pool tree + mountable CardApp', async () => {
+test('service: createUserFromOAuth provisions the full starter payload — scaffold card + pool book + mountable CardApp', async () => {
     // The OAuth callback is not hermetic — it exchanges codes with
     // github/discord — so coverage drives createUserFromOAuth (the real
-    // seam, exported for tests) with a synthetic profile. Before the fix
-    // this path ran checkForNewContent only: the scaffold PNG landed but
-    // the _seed pool (card-apps/<name>/) never did, so mounting the
-    // starter card failed with card_app_assets_missing.
+    // seam, exported for tests) with a synthetic profile. The starter
+    // card embeds its CardApp tree in card_app.files, so the account's
+    // card-apps/<name>/ does not exist until the first mount extracts it.
     const dataRoot = path.join(scratchRoot, 'svc-oauth');
     fs.mkdirSync(dataRoot, { recursive: true });
     fs.writeFileSync(path.join(dataRoot, 'config.yaml'), 'enableUserAccounts: true\n');
@@ -342,13 +341,15 @@ test('service: createUserFromOAuth provisions the full starter payload — scaff
     const directories = getUserDirectories(user.handle);
     assert.ok(fs.existsSync(path.join(directories.characters, '我没想当掌门啊.png')),
         'the scaffold starter card must land in characters/');
-    assert.ok(fs.existsSync(path.join(directories.cardApps, '我没想当掌门啊', 'index.js')),
-        'the _seed pool must deliver the CardApp tree — the gap OAuth accounts hit');
 
-    // The mount that used to return card_app_assets_missing now succeeds.
+    // Mounting extracts card_app.files into card-apps/<name>/ — the path
+    // that used to 404 with card_app_assets_missing when the asset tree
+    // shipped separately.
     const mount = await createMount({ handle: user.handle, directories, charId: '我没想当掌门啊' });
     assert.ok(mount.id, 'the starter card must mint a mount, not fail card_app_assets_missing');
     assert.ok(entryFileExists(mount), 'the manifest entry file must exist on disk');
+    assert.ok(fs.existsSync(path.join(directories.cardApps, '我没想当掌门啊', 'index.js')),
+        'first mount must extract the embedded CardApp tree');
 });
 
 // ---------------------------------------------------------------------------
@@ -633,7 +634,8 @@ test('e2e: an admin-created account gets the full starter payload and the starte
     // /api/users/create previously ran only checkForNewContent — the
     // scaffold PNG landed but the _seed pool (card-apps/<name>/) never did,
     // so mounting the starter card failed with card_app_assets_missing.
-    // provisionNewAccount now runs both passes for every creation path.
+    // provisionNewAccount now runs both passes for every creation path; the
+    // asset tree itself ships inside the card and materializes on mount.
     const adminPassword = 'admin-pass-1234';
     const adminSalt = crypto.randomBytes(16).toString('base64');
     const adminHash = crypto.scryptSync(adminPassword.normalize(), adminSalt, 64).toString('base64');
@@ -662,8 +664,6 @@ test('e2e: an admin-created account gets the full starter payload and the starte
         const accountRoot = path.join(ctx.dataRoot, 'newbie');
         assert.ok(fs.existsSync(path.join(accountRoot, 'characters', '我没想当掌门啊.png')),
             'the scaffold starter card must land in characters/');
-        assert.ok(fs.existsSync(path.join(accountRoot, 'card-apps', '我没想当掌门啊', 'index.js')),
-            'the _seed pool must deliver the CardApp tree — the gap admin-created accounts hit');
 
         // The mount that used to return card_app_assets_missing now succeeds.
         const newbie = new Session();
@@ -675,8 +675,10 @@ test('e2e: an admin-created account gets the full starter payload and the starte
         const mount = await newbie.request(base, '/api/card-runtime/mounts',
             postJson(newbieToken, { charId: '我没想当掌门啊' }));
         const mountBody = await mount.text();
-        assert.equal(mount.status, 201, `mount must succeed now that the pool is delivered\n${mountBody}`);
+        assert.equal(mount.status, 201, `mount must succeed — the embedded CardApp tree extracts on demand\n${mountBody}`);
         assert.ok(JSON.parse(mountBody).mountId, 'the mount bundle carries a mountId');
+        assert.ok(fs.existsSync(path.join(accountRoot, 'card-apps', '我没想当掌门啊', 'index.js')),
+            'first mount must extract the embedded CardApp tree');
     }, {
         seed: (dataRoot) => {
             // A store with one admin account: the bootstrap default-user is

@@ -23,11 +23,16 @@ At server boot, `provisionSeedPool` materializes this tree into
 
 ## Current payloads
 
-- `card-apps/我没想当掌门啊/` — the starter card's CardApp asset tree.
-  The scaffold PNG declares `extensions.card_app` without embedded
-  `files`, so the mount 404s (`card_app_assets_missing`) without this.
 - `worlds/我没想当掌门啊｜世界书 v1.8.json` — the world book the card's
   `extensions.world` names.
+
+The starter card's CardApp tree is **not** a pool payload: the scaffold
+PNG embeds all of it under `extensions.card_app.files`, and
+`ensureCardAppAssets` extracts it into `<handle>/card-apps/<name>/` on
+first mount. Shipping the tree here as well would make the seeded copy
+authoritative over the card's own embedded files (mounts.js: files on
+disk win once present) — a stale pool folder would silently shadow a
+newer card.
 
 The character PNG itself is deliberately NOT here — it is declared once
 in `default/scaffold/index.json`. Keep exactly one declaration per

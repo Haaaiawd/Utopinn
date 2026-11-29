@@ -12,7 +12,7 @@ Utopinn 的内容供给不再是「代码里写死 default/content」。
 
 1. **`default/content/` = 上游资产包**。保持 SillyTavern/Luker 兼容面，不再往里塞 Utopinn 自己的发布内容。
 2. **`default/scaffold/` = 发布方单文件命名空间**。由 `index.json` 声明，适合角色卡 PNG、主题、背景、预设、世界书等「一个条目=一个文件」的内容。当前发布 starter card:`characters/我没想当掌门啊.png`。
-3. **`default/_seed/` = 新账户目录载荷池**。承载 scaffold 表达不了的目录树，例如 `card-apps/我没想当掌门啊/` 与大型世界书 JSON。首次启动物化到 `<dataRoot>/_seed/`；已有 `<dataRoot>/_seed/` 永远归运营者，不被合并或覆盖。
+3. **`default/_seed/` = 新账户目录载荷池**。承载 scaffold 表达不了的目录树，例如大型世界书 JSON。首次启动物化到 `<dataRoot>/_seed/`；已有 `<dataRoot>/_seed/` 永远归运营者，不被合并或覆盖。CardApp 资产树不再走池:自含卡把全部文件内嵌在 `card_app.files`,首挂/导入时由 `ensureCardAppAssets`/`extractCardAppFiles` 抽到 `card-apps/<name>/`(避免旧池目录影子盖新卡——磁盘文件在场即权威)。
 
 额外包通过 `config.yaml` 的 `contentSources` 声明，`contentSourcesAllowlist` 显式放行 server 目录与 dataRoot 之外的挂载根。后声明来源优先于先声明来源；配置包优先于 scaffold,scaffold 优先于 upstream content。
 
@@ -38,10 +38,10 @@ Utopinn 的内容供给不再是「代码里写死 default/content」。
 
 换新 starter card:
 
-1. 替换 `default/scaffold/characters/<name>.png`。
-2. 同步替换 `default/_seed/card-apps/<name>/` 与 companion world/book 载荷。
-3. 不要重新往 `default/content/index.json` 加 `default_*` 发布卡。
-4. 若要让已有账户收到新版本，最稳是换新文件名；同名文件因 `content.log` 与 never-overwrite 不会重发。
+1. 替换 `default/scaffold/characters/<name>.png`(CardApp 树在卡内 `card_app.files`,随卡更新)。
+2. 同步替换 companion world/book 载荷(`default/_seed/worlds/` 等)。
+3. 不要重新往 `default/content/index.json` 加 `default_*` 发布卡;也不要把 CardApp 目录塞回 `_seed/card-apps/`——在场即权威会影子内嵌文件。
+4. 若要让已有账户收到新版本，最稳是换新文件名；同名文件因 `content.log` 与 never-overwrite 不会重发。卡内 App 树更新同理:删掉账户的 `card-apps/<name>/`,下次挂载从内嵌 files 重抽。
 
 补存量账户：
 

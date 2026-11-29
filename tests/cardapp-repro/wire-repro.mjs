@@ -3,8 +3,9 @@
  *
  * What runs for real (nothing re-implemented):
  *   - packages/panel-shim/src/ctx-shim.js   — evaluated inside JSDOM
- *   - apps/server/default/_seed/card-apps/我没想当掌门啊/index.js
- *     — esbuild-bundled like apps/cli/cardapp-host.mjs, init(ctx) invoked
+ *   - the shipped card's embedded card_app.files (extracted to a scratch
+ *     dir — same as mounts.js ensureCardAppAssets), index.js esbuild-
+ *     bundled like apps/cli/cardapp-host.mjs, init(ctx) invoked
  *   - packages/api-client CardAppHost       — the real ctx dispatch table,
  *     diffAndEmitChat ordering, nsWritable gate, eventEmit 'no host consumer'
  *   - packages/api-client PanelBridge       — real nonce/allowlist/wire gate
@@ -23,6 +24,7 @@
  */
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -32,10 +34,9 @@ const { JSDOM, VirtualConsole } = req('jsdom');
 const esbuild = req('esbuild');
 const { CardAppHost, PanelBridge } = await import(pathToFileURL(path.join(REPO, 'packages/api-client/dist/index.js')).href);
 const { expandApiGrants } = await import(pathToFileURL(path.join(REPO, 'packages/protocol/dist/index.js')).href);
-const { parseCardAppManifest } = await import(pathToFileURL(path.join(REPO, 'apps/server/src/card-runtime/manifest.js')).href);
+const { parseCardAppManifest, getRawCardApp } = await import(pathToFileURL(path.join(REPO, 'apps/server/src/card-runtime/manifest.js')).href);
 const { readCardFromPng } = await import(pathToFileURL(path.join(REPO, 'packages/formats/dist/index.js')).href);
 
-const CARD_DIR = path.join(REPO, 'apps/server/default/_seed/card-apps/我没想当掌门啊');
 const CARD_PNG = path.join(REPO, 'apps/server/default/scaffold/characters/我没想当掌门啊.png');
 const WORLD_JSON = path.join(REPO, 'apps/server/default/_seed/worlds/我没想当掌门啊｜世界书 v1.8.json');
 const WORLD_NAME = '我没想当掌门啊｜世界书 v1.8';
@@ -52,6 +53,17 @@ const jsonClone = (v) => v === undefined ? undefined : JSON.parse(JSON.stringify
 const cardJson = JSON.parse(readCardFromPng(new Uint8Array(fs.readFileSync(CARD_PNG))));
 const { manifest } = parseCardAppManifest(cardJson);
 console.log('[manifest] permissions =', JSON.stringify(manifest.permissions));
+
+// The card embeds its CardApp tree in card_app.files — mount-time
+// extraction (mounts.js ensureCardAppAssets) is what a fresh account runs,
+// so the harness drives that extracted tree, not a checked-in folder.
+const CARD_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'wire-repro-card-'));
+for (const [rel, content] of Object.entries(getRawCardApp(cardJson)?.files ?? {})) {
+    const target = path.join(CARD_DIR, rel);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    const dataUrl = String(content).match(/^data:[^;]+;base64,(.+)$/s);
+    fs.writeFileSync(target, dataUrl ? Buffer.from(dataUrl[1], 'base64') : content);
+}
 
 // ---------------------------------------------------------------------------
 // Fake client — in-memory chat doc + sidecar state + settings + WI book.
