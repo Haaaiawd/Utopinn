@@ -16,6 +16,8 @@ import { charImageUrl } from '../../api/characters';
 import { builtinCoverSrc } from '../../api/personas';
 import { readPanelFreq } from './panelFreq';
 import { bucketLauncherPanels } from './launcherBuckets';
+import { readMobileFloatSpace } from '../../lib/useViewportInset';
+import { clampMobileFloatRect, MOBILE_FLOAT_MIN_W, MOBILE_FLOAT_MIN_H } from '../../lib/mobileShell';
 
 /** 按类型解析板块体(panel.type 贡献点;未注册 → 诚实占位)。 */
 export function PanelBody({ type }: { type: string }) {
@@ -294,9 +296,16 @@ function WorkbenchTabsRow() {
                     </button>
                 )}
                 {/* 规范稿 detach-panel —— v3 逐板块:激活页摘出为独立浮窗;
-                    launcher 页无对象不画,移动端不出(屏小浮窗没意义)。 */}
+                    launcher 页无对象不画。v2.0 mobile float = cardapp bucket
+                    only: card-bound tabs also show the button in the sheet's
+                    tab row (desk-only dropped; raising closes the sheet onto
+                    chat); system panels stay desktop-only (detachPanel gate). */}
                 {!launcherActive && shell.activeTab && shell.openTabs.includes(shell.activeTab) && (
-                    <button className="ghost-btn h-7 w-7 desk-only" onClick={() => shell.detachPanel(shell.activeTab)} title={t('wb.detach')}>
+                    <button
+                        className={`ghost-btn h-7 w-7 ${cardappTab ? '' : 'desk-only'}`}
+                        onClick={() => shell.detachPanel(shell.activeTab)}
+                        title={t('wb.detach')}
+                    >
                         <Icon name="detach" size={15} />
                     </button>
                 )}
@@ -331,9 +340,18 @@ function PoolSlot({ type, isMobile, docked }: { type: PanelType; isMobile: boole
     const { t } = useI18n();
     const shell = useShell();
     const contribs = useContribs('panel.type');
+    const c = contribs.find((x) => x.type === type);
     const floatIdx = shell.floatOrder.indexOf(type);
-    const floating = !isMobile && floatIdx >= 0;
+    /* v2.0 mobile float = cardapp bucket only (the whole card iframe UI is
+       the thing worth pocketing; system panels' equivalent reach stays the
+       sheet's snap tiers — no floating). */
+    const floating = floatIdx >= 0 && (!isMobile || c?.category === 'cardapp');
     const live = floating || docked;
+    /* Pill = float collapsed to a capsule bar: same slot div swaps class,
+       body slot stays alive at 0×0 — the card iframe never remounts through
+       pill/restore. floatMin is only ever populated on mobile and clears on
+       flip, so this read needs no extra flag. */
+    const minimized = floating && shell.floatMin.includes(type);
     /* rect 本地跟手(拖/resize 每帧只重渲本槽),pointerup 才写回 ctx —
        写回经 WbLayout 持久化段落盘。layout-effect 同步:存档/钳位改档
        在 paint 前落位,浮出瞬间不闪默认位。 */
@@ -344,56 +362,135 @@ function PoolSlot({ type, isMobile, docked }: { type: PanelType; isMobile: boole
     useLayoutEffect(() => { if (stored) setRect(stored); }, [stored]);
     if (!live) return null;
 
-    const c = contribs.find((x) => x.type === type);
     const zIndex = 70 + Math.min(floatIdx, 12);   // 规范稿 z 层 float 70,天花板让位 modal 85
 
-    /* 标题栏拖拽:钮/输入上不启动;整窗钳在视口内(不许拖出)。 */
+    /* Clamp space resolved in one place: with a .mobile-shell in the DOM it is
+       the CB origin + usable band (safe-area/composer yielded); without a
+       shell (desktop) it falls back to null → the original viewport rules.
+       Shell presence IS the truth — no extra flag read. */
+    const space = () => {
+        const m = readMobileFloatSpace();
+        if (!m) return null;
+        const { ox, oy, sp } = m;
+        return { ox, oy, sp, clamp: (r: FloatRect) => clampMobileFloatRect(r, sp) };
+    };
+
+    /* Title-bar drag: never starts on buttons/inputs; the window is clamped
+       inside the usable area (cannot be dragged out). Pointer capture on the
+       handle keeps the stream alive over the nested iframe / outside the
+       window edge; pointercancel (system gesture steals the pointer) tears
+       down the same listeners — same convention as the sheet's drag handle. */
     const onBarDown = (e: React.PointerEvent<HTMLDivElement>) => {
         if ((e.target as HTMLElement).closest('button, a, input')) return;
         e.preventDefault();
-        const dx = e.clientX - rectRef.current.x;
-        const dy = e.clientY - rectRef.current.y;
+        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* noop */ }
+        const s0 = space();
+        const dx = e.clientX - (s0?.ox ?? 0) - rectRef.current.x;
+        const dy = e.clientY - (s0?.oy ?? 0) - rectRef.current.y;
         const onMove = (ev: PointerEvent) => {
-            setRect((r) => ({
+            const x = ev.clientX - (s0?.ox ?? 0) - dx;
+            const y = ev.clientY - (s0?.oy ?? 0) - dy;
+            setRect((r) => (s0 ? s0.clamp({ ...r, x, y }) : ({
                 ...r,
-                x: Math.round(clampN(ev.clientX - dx, 0, Math.max(0, window.innerWidth - r.w))),
-                y: Math.round(clampN(ev.clientY - dy, 0, Math.max(0, window.innerHeight - r.h))),
-            }));
+                x: Math.round(clampN(x, 0, Math.max(0, window.innerWidth - r.w))),
+                y: Math.round(clampN(y, 0, Math.max(0, window.innerHeight - r.h))),
+            })));
         };
         const onUp = () => {
             shell.setFloatRect(type, rectRef.current);
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
         };
         window.addEventListener('pointermove', onMove);
         window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+    };
+
+    /* Pill drag / tap-to-restore: same vehicle as the title bar; displacement
+       under 6px counts as a tap → restore the same-rect window (pill anchor =
+       rect's top-left, so a dragged landing spot becomes the restored
+       window's new position). */
+    const onPillDown = (e: React.PointerEvent<HTMLDivElement>) => {
+        if ((e.target as HTMLElement).closest('button')) return;
+        e.preventDefault();
+        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* noop */ }
+        const s0 = space();
+        const dx = e.clientX - (s0?.ox ?? 0) - rectRef.current.x;
+        const dy = e.clientY - (s0?.oy ?? 0) - rectRef.current.y;
+        const sx = e.clientX;
+        const sy = e.clientY;
+        let moved = 0;
+        const onMove = (ev: PointerEvent) => {
+            moved = Math.max(moved, Math.hypot(ev.clientX - sx, ev.clientY - sy));
+            if (moved <= 6) return;
+            const x = ev.clientX - (s0?.ox ?? 0) - dx;
+            const y = ev.clientY - (s0?.oy ?? 0) - dy;
+            if (s0) {
+                /* Clamp the pill as its own ~148×40 body — clamping with the
+                   full window size would pin the pill inside the window's
+                   reachable region and it could never hug an edge. */
+                const p = s0.clamp({ x, y, w: 148, h: 40 });
+                setRect((r) => ({ ...r, x: p.x, y: p.y }));
+            } else {
+                setRect((r) => ({
+                    ...r,
+                    x: Math.round(clampN(x, 0, Math.max(0, window.innerWidth - 148))),
+                    y: Math.round(clampN(y, 0, Math.max(0, window.innerHeight - 40))),
+                }));
+            }
+        };
+        const onUp = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
+            if (moved <= 6) { shell.setFloatMin(type, false); return; }
+            shell.setFloatRect(type, rectRef.current);
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
     };
 
     /* 八向缩放(边 N/S/E/W + 四角):E/S 只改尺寸(锚左上),W/N 位置
        尺寸同改(锚右/下边)。每帧从 r0 快照单向推导,不累积误差;
-       拖拽中钳 min + 视口 8px 余量,松手 setFloatRect→clampFloatRect 收口。
+       during the drag clamps to min + usable-area bounds, pointerup commits
+       via setFloatRect → clampForVp.
        不 stopPropagation —— 冒泡到壳触发 floatToFront,拖边也置顶。 */
     const onResizeDown = (dir: FloatResizeDir) => (e: React.PointerEvent<HTMLDivElement>) => {
         e.preventDefault();
+        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* noop */ }
         const sx = e.clientX;
         const sy = e.clientY;
         const r0 = rectRef.current;
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
+        const s0 = space();
+        /* Bounds follow the shell: mobile = usable band (safe-area/composer
+           yielded, 200×160 min); desktop = original 8px viewport margin +
+           320×240 bound, unchanged. */
+        const b = s0 ? {
+            minX: s0.sp.left, maxR: s0.sp.w - s0.sp.right,
+            minY: s0.sp.top, maxB: s0.sp.bottom,
+            mw: MOBILE_FLOAT_MIN_W, mh: MOBILE_FLOAT_MIN_H,
+        } : {
+            minX: 8, maxR: window.innerWidth - 8,
+            minY: 8, maxB: window.innerHeight - 8,
+            mw: FLOAT_MIN_W, mh: FLOAT_MIN_H,
+        };
         document.body.style.cursor = RZ_CURSORS[dir];
         const onMove = (ev: PointerEvent) => {
             const dx = ev.clientX - sx;
             const dy = ev.clientY - sy;
             let { x, y, w, h } = r0;
-            if (dir.includes('e')) w = clampN(r0.w + dx, FLOAT_MIN_W, Math.max(FLOAT_MIN_W, vw - r0.x - 8));
-            if (dir.includes('s')) h = clampN(r0.h + dy, FLOAT_MIN_H, Math.max(FLOAT_MIN_H, vh - r0.y - 8));
+            if (dir.includes('e')) w = clampN(r0.w + dx, b.mw, Math.max(b.mw, b.maxR - r0.x));
+            if (dir.includes('s')) h = clampN(r0.h + dy, b.mh, Math.max(b.mh, b.maxB - r0.y));
             if (dir.includes('w')) {
-                /* 锚右边:x+w 不动,w 变 x 跟;上限 x≥8(对称 SE 的 8px 余量)。 */
-                w = clampN(r0.w - dx, FLOAT_MIN_W, Math.max(FLOAT_MIN_W, r0.x + r0.w - 8));
+                /* Right edge anchored: x+w stays, x follows w; cap at minX
+                   (symmetric to the right-edge margin). */
+                w = clampN(r0.w - dx, b.mw, Math.max(b.mw, r0.x + r0.w - b.minX));
                 x = r0.x + r0.w - w;
             }
             if (dir.includes('n')) {
-                h = clampN(r0.h - dy, FLOAT_MIN_H, Math.max(FLOAT_MIN_H, r0.y + r0.h - 8));
+                h = clampN(r0.h - dy, b.mh, Math.max(b.mh, r0.y + r0.h - b.minY));
                 y = r0.y + r0.h - h;
             }
             setRect({ x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) });
@@ -403,30 +500,41 @@ function PoolSlot({ type, isMobile, docked }: { type: PanelType; isMobile: boole
             shell.setFloatRect(type, rectRef.current);
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
         };
         window.addEventListener('pointermove', onMove);
         window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
     };
 
     return (
         <div
-            className={floating ? 'floating-win pop-in' : 'h-full min-h-0'}
+            className={minimized ? 'mob-float-pill pop-in' : floating ? 'floating-win pop-in' : 'h-full min-h-0'}
             style={floating
-                ? { left: rect.x, top: rect.y, width: rect.w, height: rect.h, maxWidth: 'none', maxHeight: 'none', zIndex }
+                ? minimized
+                    ? { left: rect.x, top: rect.y, zIndex }
+                    : { left: rect.x, top: rect.y, width: rect.w, height: rect.h, maxWidth: 'none', maxHeight: 'none', zIndex }
                 : undefined}
             onPointerDown={floating ? () => shell.floatToFront(type) : undefined}
         >
-            {/* body 槽:恒定子位[0] —— docked↔floating 只换 class,
-                不搬 DOM 节点,PanelBody/嵌卡 iframe 全程不死。 */}
-            <div className={floating ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain' : 'h-full overflow-y-auto overscroll-contain'}>
+            {/* body slot: constant child position [0] — docked↔floating↔pill
+                only swap classes, the DOM node never moves; pilled state keeps
+                it alive at 0×0 (not display:none — getBoundingClientRect must
+                still answer for CardApp reads), iframe lives through all. */}
+            <div className={minimized ? 'h-0 w-0 overflow-hidden' : floating ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain' : 'h-full overflow-y-auto overscroll-contain'}>
                 <PanelBody type={type} />
             </div>
-            {floating && (
+            {floating && !minimized && (
                 <div className="wb-float-bar" onPointerDown={onBarDown}>
                     <span className="shrink-0 text-[color:var(--fg-muted)]">
                         <Icon name={c?.icon ?? 'layout'} size={14} />
                     </span>
                     <span className="wb-float-title">{panelTitle(t, c, type)}</span>
+                    {/* Pill button renders mobile-only (mob-only mirrors
+                       desk-only; desktop has no pill form). */}
+                    <button type="button" className="ghost-btn mob-only h-6 w-6 shrink-0" onClick={() => shell.setFloatMin(type, true)} title={t('wb.floatMin')}>
+                        <Icon name="minus" size={13} />
+                    </button>
                     <button type="button" className="ghost-btn h-6 w-6 shrink-0" onClick={() => shell.dockPanel(type)} title={t('wb.dockPanel')}>
                         <Icon name="dockBack" size={13} />
                     </button>
@@ -435,12 +543,23 @@ function PoolSlot({ type, isMobile, docked }: { type: PanelType; isMobile: boole
                     </button>
                 </div>
             )}
+            {minimized && (
+                <div className="mob-pill-bar" onPointerDown={onPillDown} title={t('wb.floatRestore')}>
+                    <span className="shrink-0 text-[color:var(--fg-muted)]">
+                        <Icon name={c?.icon ?? 'layout'} size={14} />
+                    </span>
+                    <span className="mob-pill-title">{panelTitle(t, c, type)}</span>
+                    <button type="button" className="mob-pill-x shrink-0" onClick={() => shell.closeFloat(type)} title={t('wb.close')}>
+                        <Icon name="x" size={12} />
+                    </button>
+                </div>
+            )}
             {/* 八向隐形热区:7 条透明边/角(SE 角由下方可见握把兼任)。 */}
-            {floating &&
+            {floating && !minimized &&
                 (['n', 's', 'e', 'w', 'nw', 'ne', 'sw'] as const).map((d) => (
                     <div key={d} className={`wb-float-rz wb-float-rz-${d}`} onPointerDown={onResizeDown(d)} />
                 ))}
-            {floating && <div className="wb-float-grip" title={t('wb.floatGrip')} onPointerDown={onResizeDown('se')} />}
+            {floating && !minimized && <div className="wb-float-grip" title={t('wb.floatGrip')} onPointerDown={onResizeDown('se')} />}
         </div>
     );
 }

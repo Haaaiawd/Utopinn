@@ -45,6 +45,8 @@ import {
 import { Kernel } from './kernel/kernel';
 import { presetDocs, presetKey, setSharedDocErrorHandler, usePresetDoc } from './kernel/docStores';
 import type { PanelType } from './kernel/contributions';
+import { clampMobileFloatRect, defaultMobileFloatRect } from './lib/mobileShell';
+import { readMobileFloatSpace } from './lib/useViewportInset';
 import { shellFeature } from './features/shell';
 import { chatFeature } from './features/chat';
 import { studioFeature } from './features/studio';
@@ -246,6 +248,9 @@ function Shell() {
     const [panelParams, setPanelParamsMap] = useState<Record<string, unknown>>({});
     const [floatOrder, setFloatOrder] = useState<PanelType[]>([]);
     const [floatRects, setFloatRects] = useState<Record<PanelType, FloatRect>>({});
+    /* Mobile pill set (transient): floats collapsed to pills — always empty
+       on desktop, cleared on viewport flip. */
+    const [floatMin, setFloatMinArr] = useState<PanelType[]>([]);
     const [cardappFs, setCardappFs] = useState(false);
     const [wbExpand, setWbExpand] = useState(false);
     const [launcherSearch, setLauncherSearch] = useState('');
@@ -384,8 +389,9 @@ function Shell() {
         const rects = Object.fromEntries(
             Object.entries(next.floatRects).map(([k, v]) => [k, clampFloatRect(v, window.innerWidth, window.innerHeight)]),
         ) as Record<PanelType, FloatRect>;
-        /* 缺记忆的活浮窗补级联默认位(畸形档防呆)。 */
-        next.floatOrder.forEach((tp, i) => { rects[tp] ??= cascadeFloatRect(i); });
+        /* Seed rects for live floats missing memory (malformed-archive
+           guard); on mobile the seed lands in the top-right band. */
+        next.floatOrder.forEach((tp, i) => { rects[tp] ??= floatSeedRect(i); });
         setFloatRects(rects);
         setCardappFs(false);
         setWbExpand(next.expanded === true);
@@ -402,17 +408,49 @@ function Shell() {
         hintTimer.current = setTimeout(() => setHint(null), 3200);
     }, []);
 
-    /* 移动端无浮窗(屏小浮窗没意义,面板留工作台)——
-       isMobile 翻转时存量浮窗全数收档回 openTabs;
-       收档带一次性 hint —— 无声回收用户会以为面板丢了。 */
+    /* Pill state is a mobile-only form — clear on either flip direction so it
+       never crosses (on desktop an empty set = every float reads as full). */
+    useEffect(() => { setFloatMinArr([]); }, [isMobile]);
+
+    /* Float geometry forks on the shell — one flag, reused everywhere:
+       desktop = window-viewport clamp + 420×480 cascade; mobile = clamp to the
+       usable band inside .mobile-shell's padding box (safe-area/composer
+       yielded) + ~2/3×45% top-right default (falls back to the viewport rule
+       when no shell exists). */
+    const clampForVp = useCallback((r: FloatRect): FloatRect => {
+        const m = isMobile ? readMobileFloatSpace() : null;
+        return m ? clampMobileFloatRect(r, m.sp) : clampFloatRect(r, window.innerWidth, window.innerHeight);
+    }, [isMobile]);
+    const floatSeedRect = useCallback((n: number): FloatRect => {
+        const m = isMobile ? readMobileFloatSpace() : null;
+        return m ? defaultMobileFloatRect(m.sp) : cascadeFloatRect(n);
+    }, [isMobile]);
+
+    /* Mobile floats are cardapp-bucket only — on isMobile flip, re-dock just
+       the non-cardapp floats back into openTabs; cardapp floats stay up and
+       get re-clamped to the new shell's usable band. Still a one-shot hint —
+       a silent reclaim reads as a lost panel. */
     useEffect(() => {
         if (!isMobile || floatOrder.length === 0) return;
-        setOpenTabs((prev) => [...prev, ...floatOrder.filter((tp) => !prev.includes(tp))]);
-        setFloatOrder([]);
-        showHint(t('mob.floats.archived').replace('{n}', String(floatOrder.length)));
-    }, [isMobile, floatOrder, showHint, t]);
+        const stranded = floatOrder.filter(
+            (tp) => registry.find('panel.type', (c) => c.type === tp)?.category !== 'cardapp',
+        );
+        setFloatRects((prev) => {
+            const next = { ...prev };
+            for (const tp of floatOrder) {
+                if (stranded.includes(tp) || !next[tp]) continue;
+                next[tp] = clampForVp(next[tp]!);
+            }
+            return next;
+        });
+        if (stranded.length === 0) return;
+        setOpenTabs((prev) => [...prev, ...stranded.filter((tp) => !prev.includes(tp))]);
+        setFloatOrder((prev) => prev.filter((tp) => !stranded.includes(tp)));
+        showHint(t('mob.floats.archived').replace('{n}', String(stranded.length)));
+    }, [isMobile, floatOrder, showHint, t, clampForVp]);
 
-    /* 视口收缩 → 活浮窗矩形钳回视口内(防存档出屏/拖没)。 */
+    /* Viewport shrink → clamp live float rects back into the usable area
+       (guards against archived/off-screen rects). */
     useEffect(() => {
         if (floatOrder.length === 0) return;
         const onResize = () => {
@@ -422,7 +460,7 @@ function Shell() {
                 for (const tp of floatOrder) {
                     const r = next[tp];
                     if (!r) continue;
-                    const c = clampFloatRect(r, window.innerWidth, window.innerHeight);
+                    const c = clampForVp(r);
                     if (c.x !== r.x || c.y !== r.y || c.w !== r.w || c.h !== r.h) { next[tp] = c; dirty = true; }
                 }
                 return dirty ? next : prev;
@@ -430,7 +468,7 @@ function Shell() {
         };
         window.addEventListener('resize', onResize);
         return () => window.removeEventListener('resize', onResize);
-    }, [floatOrder]);
+    }, [floatOrder, clampForVp]);
 
     const refreshChats = useCallback(async () => {
         try {
@@ -934,7 +972,9 @@ function Shell() {
         } else {
             bumpPanelFreq(type);
             if (floatOrder.includes(type)) {
-                /* 板块已浮出 → 聚焦置顶它的浮窗,不塞回右栏。 */
+                /* Panel already floating → recall: bring it to front and lift
+                   the pill state too; never push it back into the rail. */
+                setFloatMinArr((prev) => prev.filter((x) => x !== type));
                 setFloatOrder((prev) => [...prev.filter((x) => x !== type), type]);
             } else {
                 setOpenTabs((prev) => (prev.includes(type) ? prev : [...prev, type]));
@@ -1033,25 +1073,40 @@ function Shell() {
             return { ...prev, [type]: params };
         }),
         detachPanel: (type) => {
-            if (isMobile) return;
+            const cat = registry.find('panel.type', (c) => c.type === type)?.category;
+            /* v2.0 mobile float = cardapp bucket only: the whole card iframe UI
+               is the thing worth keeping in a pocket window; system panels'
+               equivalent reach is still the sheet's snap tiers. */
+            if (isMobile && cat !== 'cardapp') return;
             setCardappFs(false);
-            setFloatRects((prev) => (prev[type] ? prev : { ...prev, [type]: cascadeFloatRect(floatOrder.length) }));
+            setFloatRects((prev) => (prev[type] ? prev : { ...prev, [type]: floatSeedRect(floatOrder.length) }));
+            setFloatMinArr((prev) => prev.filter((x) => x !== type));
             setFloatOrder((prev) => [...prev.filter((x) => x !== type), type]);
             const next = openTabs.filter((x) => x !== type);
             if (next.length !== openTabs.length) {
                 setOpenTabs(next);
                 if (activeTab === type) setActiveTab(next[next.length - 1] ?? 'newtab');
             }
-            setWorkbenchOpen(true);
+            /* Mobile: raising the float closes the sheet — the small window
+               sits straight on the chat (reopen via the 面板 pill); desktop
+               reopens the workbench rail as before. */
+            if (isMobile) { setSheetSnap('closed'); showHint(t('mob.float.raised')); }
+            else setWorkbenchOpen(true);
         },
         dockPanel: (type) => {
+            setFloatMinArr((prev) => prev.filter((x) => x !== type));
             setFloatOrder((prev) => prev.filter((x) => x !== type));
             setOpenTabs((prev) => (prev.includes(type) ? prev : [...prev, type]));
             setActiveTab(type);
-            setWorkbenchOpen(true);
+            /* Mobile dock = back into the sheet (same snap rule as
+               openPanel/selectTab — otherwise the panel lands inside a closed
+               sheet, which reads as lost); desktop reopens the rail. */
+            if (isMobile) setSheetSnap(registry.find('panel.type', (c) => c.type === type)?.category === 'cardapp' ? 'full' : 'half');
+            else setWorkbenchOpen(true);
         },
         closeFloat: (type) => {
             /* 矩形记忆(floatRects[type])刻意不抹 —— 重浮回原位。 */
+            setFloatMinArr((prev) => prev.filter((x) => x !== type));
             setFloatOrder((prev) => prev.filter((x) => x !== type));
         },
         floatToFront: (type) => {
@@ -1060,8 +1115,43 @@ function Shell() {
         floatOrder, floatRects,
         setFloatRect: (type, r) => setFloatRects((prev) => ({
             ...prev,
-            [type]: clampFloatRect(r, window.innerWidth, window.innerHeight),
+            [type]: clampForVp(r),
         })),
+        floatMin,
+        setFloatMin: (type, minimized) => {
+            /* Re-clamp the position in both directions: pill clamps its anchor
+               as a 148×40 pill body — still tappable after the keyboard shrinks
+               the band; restore clamps the full rect — the window lands back
+               in-band after the keyboard closes / the shell flips. Size is
+               untouched (the pill's anchor move becomes the restored window's
+               new spot). */
+            setFloatRects((prev) => {
+                const r = prev[type];
+                if (!r) return prev;
+                const c = minimized ? clampForVp({ ...r, w: 148, h: 40 }) : clampForVp(r);
+                return { ...prev, [type]: { ...r, x: c.x, y: c.y, ...(minimized ? {} : { w: c.w, h: c.h }) } };
+            });
+            setFloatMinArr((prev) => (minimized
+                ? (prev.includes(type) ? prev : [...prev, type])
+                : prev.filter((x) => x !== type)));
+        },
+        minimizeAllFloats: () => {
+            setFloatRects((prev) => {
+                const next = { ...prev };
+                for (const tp of floatOrder) {
+                    const r = next[tp];
+                    if (!r) continue;
+                    const c = clampForVp({ ...r, w: 148, h: 40 });
+                    next[tp] = { ...r, x: c.x, y: c.y };
+                }
+                return next;
+            });
+            setFloatMinArr((prev) => (
+                prev.length === floatOrder.length && floatOrder.every((tp) => prev.includes(tp))
+                    ? prev
+                    : [...floatOrder]
+            ));
+        },
         cardappFs, setCardappFs,
         wbExpand, setWbExpand,
         collapsePanels: () => {
@@ -1071,6 +1161,7 @@ function Shell() {
             if (floatOrder.length) {
                 setOpenTabs((prev) => [...prev, ...floatOrder.filter((tp) => !prev.includes(tp))]);
                 setFloatOrder([]);
+                setFloatMinArr([]);
             }
             setWorkbenchOpen(false);
             setSheetSnap('closed');
@@ -1115,8 +1206,8 @@ function Shell() {
         serverStatus,
     }), [
         view, railTab, chats, chat, activeChat, charDir, gotoView, pickPersona, sidebarOpen, workbenchOpen,
-        openTabs, activeTab, floatOrder, floatRects, cardappFs, wbExpand, launcherSearch, panelParams,
-        showHint, serverStatus, live, onNewChat, onRenameChat, onDeleteChat, onTogglePin, openPanel, refreshChats,
+        openTabs, activeTab, floatOrder, floatRects, floatMin, cardappFs, wbExpand, launcherSearch, panelParams,
+        showHint, serverStatus, live, onNewChat, onRenameChat, onDeleteChat, onTogglePin, openPanel, refreshChats, clampForVp, floatSeedRect,
         cards, cardsMock, refreshCards, importDrafts, queueImport, dismissImportDraft,
         currentUser, refreshCurrentUser, personas, refreshPersonas, persona,
         openDropdown, accountPopOpen, settingsOpen, settingsTab, cmdkOpen, mobileDrawer,

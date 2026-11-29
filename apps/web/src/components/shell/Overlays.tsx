@@ -69,8 +69,11 @@ export function MobileFrame() {
        不然它的 pointerup 会被当成本次收尾,提前收档还算一次假 flick。 */
     const dragPidRef = useRef<number | null>(null);
     /* 软键盘遮挡 → --vv-kbd:composer/sheet/弹层锚位经 var() 消费;
-       只在移动壳挂(桌面形态不渲染本帧,卸载即复位)。 */
-    useViewportInset();
+       只在移动壳挂(桌面形态不渲染本帧,卸载即复位)。
+       Keyboard up → collapse every float to pills, yielding to the input:
+       the usable band shrinks with --vv-kbd, so a kept window would cover
+       chat plus the composer's top edge (pills tap back). */
+    useViewportInset((kbd) => { if (kbd > 0) s.minimizeAllFloats(); });
 
     /* 规范稿 wireMobileSheetDrag:手柄行按下(钮除外)→ 跟手;
      * 坐标系统一:可用舞台高 availH = shell 高 − --vv-kbd 键盘遮挡,
@@ -129,6 +132,10 @@ export function MobileFrame() {
     return (
         <div className="mobile-wrap">
             <div className="mobile-shell" ref={shellRef}>
+                {/* env() probe: the float-band measurement reads the four
+                   padding edges off this element (readMobileFloatSpace) — the
+                   notch/home-indicator insets resolve once, not per call site. */}
+                <div className="mob-safe-probe" aria-hidden="true" />
                 <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
                     {isChat ? (
                         <CenterStage />

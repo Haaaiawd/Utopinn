@@ -61,3 +61,63 @@ export function resolveSheetSnap(sheetH: number, availH: number, velocityY: numb
 export function capMenuAbove(stageH: number, anchorBottom: number, topMargin = 12): number {
     return Math.max(0, stageH - anchorBottom - topMargin);
 }
+
+/* ——— Mobile float geometry (v2.0: cardapp-bucket panels may float over the mobile shell) ——— */
+
+/** Usable band for mobile floats (coordinate space = .mobile-shell padding box,
+ *  px; the fixed-position containing block is established by the shell's
+ *  backdrop-filter — see the .vaul-sheet note in spec.css):
+ *  w/h = band box size; top/bottom/left/right = the band's inner edges
+ *  (top includes the safe-area inset, bottom = min(box height − safe bottom,
+ *  composer dock top), left/right include landscape notches — the notch,
+ *  home indicator and composer can never swallow the title bar or drag grips). */
+export interface MobileFloatSpace {
+    w: number;
+    h: number;
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+}
+
+/** Minimum mobile float size (shared lower bound for drag + clamp) — smaller
+ *  than the desktop bound: a 320px floor on a 390px-wide screen leaves no room
+ *  for a "small window" to mean anything. */
+export const MOBILE_FLOAT_MIN_W = 200;
+export const MOBILE_FLOAT_MIN_H = 160;
+/** Outer margin (px) for default placement and dragging. */
+export const MOBILE_FLOAT_MARGIN = 12;
+
+const clampN = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** Clamp a rect into the usable band: size shrinks to fit (short screens /
+ *  keyboard may go below the min bound), no edge may leave the band — shared
+ *  terminus for drag, resize, archive hydration and viewport flips. */
+export function clampMobileFloatRect(
+    r: { x: number; y: number; w: number; h: number },
+    sp: MobileFloatSpace,
+): { x: number; y: number; w: number; h: number } {
+    const bandW = Math.max(0, sp.w - sp.left - sp.right);
+    const bandH = Math.max(0, sp.bottom - sp.top);
+    const minW = Math.min(MOBILE_FLOAT_MIN_W, bandW);
+    const minH = Math.min(MOBILE_FLOAT_MIN_H, bandH);
+    const w = clampN(r.w, minW, Math.max(minW, bandW));
+    const h = clampN(r.h, minH, Math.max(minH, bandH));
+    const x = clampN(r.x, sp.left, Math.max(sp.left, sp.w - sp.right - w));
+    const y = clampN(r.y, sp.top, Math.max(sp.top, sp.bottom - h));
+    return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+}
+
+/** Default placement when no remembered rect exists: ~2/3 width × ~45% height,
+ *  parked at the top-right with margin (newest chat lines live at the bottom —
+ *  a float over the upper area leaves new messages and the composer visible). */
+export function defaultMobileFloatRect(sp: MobileFloatSpace): { x: number; y: number; w: number; h: number } {
+    const w = Math.round(sp.w * (2 / 3));
+    const h = Math.round(sp.h * 0.45);
+    return clampMobileFloatRect({
+        x: sp.w - sp.right - w - MOBILE_FLOAT_MARGIN,
+        y: sp.top + MOBILE_FLOAT_MARGIN,
+        w,
+        h,
+    }, sp);
+}

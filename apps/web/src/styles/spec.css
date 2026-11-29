@@ -445,24 +445,95 @@ html:not([data-vp="mobile"]) .mob-only { display: none; }
     /* home 条让位:sheet 内容底不被手势区压住。 */
     padding-bottom: env(safe-area-inset-bottom, 0px);
     /* overflow:hidden:closed(0%)态里子内容外溢 40px 滚动区,
-       autoFocus 输入会把 overflow:hidden 壳滚走 stage-header。 */
+       autoFocus 输入会把 overflow:hidden 壳滚走 stage-header。
+       It does NOT clip fixed descendants — .floating-win/.mob-float-pill
+       inside the panel pool get their containing block from .mobile-shell's
+       backdrop-filter, escaping the sheet for geometry AND paint; the sheet
+       itself must never establish a containing block for fixed descendants,
+       so transform/opacity/backdrop-filter must not land on this element
+       (v2.0 mobile float). The glass look moved to ::before (below) and the
+       collapse animation reduces to height 0.25s. */
     overflow: hidden;
-    background: var(--bg-workbench);
-    backdrop-filter: blur(var(--amb-glass-blur)) saturate(1.15);
-    -webkit-backdrop-filter: blur(var(--amb-glass-blur)) saturate(1.15);
     border-top: 1px solid var(--border-subtle);
     border-top-left-radius: 20px; border-top-right-radius: 20px;
     box-shadow: var(--shadow-pop);
     display: flex; flex-direction: column; z-index: 45;
-    transition: height 0.25s cubic-bezier(0.22, 1, 0.36, 1), transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.16s ease;
+    transition: height 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+}
+/* Glass base (the element's own background + backdrop-filter, moved here):
+   pseudo-elements don't join the containing-block chain, so fixed
+   descendants still escape the sheet; overflow:hidden clips it into the
+   top rounded corners — visually equivalent to the old backdrop-filter. */
+.vaul-sheet::before {
+    content: ""; position: absolute; inset: 0; z-index: -1;
+    background: var(--bg-workbench);
+    backdrop-filter: blur(var(--amb-glass-blur)) saturate(1.15);
+    -webkit-backdrop-filter: blur(var(--amb-glass-blur)) saturate(1.15);
 }
 .vaul-sheet.dragging { transition: none !important; }
-.vaul-sheet[data-snap="closed"] { height: 0%; transform: translateY(100%); opacity: 0; pointer-events: none; }
+/* closed = height 0 + pointer passthrough: float descendants stay inside the
+   sheet's DOM yet still paint and receive input (.floating-win /
+   .mob-float-pill re-enable pointer-events themselves). */
+.vaul-sheet[data-snap="closed"] { height: 0%; pointer-events: none; }
 /* snap 档高 = 可用舞台高(shell 高 − --vv-kbd)的 54%/92% —— 与拖拽归一化/
    resolveSheetSnap 阈值(mobileShell.SHEET_SNAP_*)同一把尺。
    键盘期若仍按包含块算,54% 壳高已 >72% avail,下拖松手会假弹 full。 */
-.vaul-sheet[data-snap="half"] { height: calc((100% - var(--vv-kbd, 0px)) * 0.54); transform: translateY(0); opacity: 1; }
-.vaul-sheet[data-snap="full"] { height: calc((100% - var(--vv-kbd, 0px)) * 0.92); transform: translateY(0); opacity: 1; }
+.vaul-sheet[data-snap="half"] { height: calc((100% - var(--vv-kbd, 0px)) * 0.54); }
+.vaul-sheet[data-snap="full"] { height: calc((100% - var(--vv-kbd, 0px)) * 0.92); }
+
+/* env() probe: padding-edge carrier for the mobile float band measurement
+   (readMobileFloatSpace reads its computed padding) — zero size, zero paint. */
+.mob-safe-probe {
+    position: absolute; width: 0; height: 0; visibility: hidden;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    pointer-events: none;
+}
+
+/* Pill capsule bar: the same panel slot swaps class (iframe kept alive at
+   0×0, zero remount). Parks at the rect's top-left anchor, tap restores the
+   same-rect window; re-enables pointer events under a closed sheet. */
+.mob-float-pill {
+    position: fixed; z-index: 70; pointer-events: auto;
+    display: flex; align-items: center;
+}
+.mob-pill-bar {
+    display: flex; align-items: center; gap: 6px;
+    max-width: 168px; height: 34px; padding: 0 6px 0 10px;
+    border-radius: 999px; cursor: grab; user-select: none; touch-action: none;
+    background: var(--bg-elevated); border: 1px solid var(--border-subtle);
+    box-shadow: var(--shadow-pop);
+}
+.mob-pill-bar:active { cursor: grabbing; }
+.mob-pill-title {
+    flex: 1; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: var(--fs-ui-sm); font-weight: 500; color: var(--fg-primary);
+}
+.mob-pill-x {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 22px; height: 22px; border-radius: 999px; color: var(--fg-muted);
+}
+.mob-pill-x:hover { background: var(--bg-active); color: var(--fg-primary); }
+
+/* Mobile float pointer re-enable (a closed sheet is a pointer-events:none
+   ancestor and fixed descendants inherit the disable → explicit re-enable). */
+.floating-win { pointer-events: auto; }
+
+/* Mobile float reachability: resize hot zones one size up (10px edges /
+   20px corners) — a 6px edge strip is too thin for touch, and the corner
+   zones usually cover the SE grip. */
+html[data-vp="mobile"] .wb-float-rz-n,
+html[data-vp="mobile"] .wb-float-rz-s { height: 10px; left: 20px; right: 20px; }
+html[data-vp="mobile"] .wb-float-rz-e,
+html[data-vp="mobile"] .wb-float-rz-w { width: 10px; top: 20px; bottom: 20px; }
+html[data-vp="mobile"] .wb-float-rz-nw,
+html[data-vp="mobile"] .wb-float-rz-ne,
+html[data-vp="mobile"] .wb-float-rz-sw { width: 20px; height: 20px; }
+html[data-vp="mobile"] .wb-float-grip { width: 24px; height: 24px; }
+html[data-vp="mobile"] .wb-float-grip::after { right: 6px; bottom: 6px; }
 
 /* composer 停靠条(QR 条 + 输入壳的公共外包,StageFrame 单挂点):
    底内边距 = 常规 1rem + home 条让位 + 键盘遮挡抬升。

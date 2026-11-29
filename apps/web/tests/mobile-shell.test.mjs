@@ -8,7 +8,10 @@
  *   resolveSheetSnap —— 甩动(|v|≥0.5px/ms)优先于高阈(>72/>24),
  *     阈值按 sheetH/availH 归一(键盘期 availH = shell 高 − --vv-kbd,
  *     与 CSS max-height cap 同坐标系,拖到 cap 顶仍够 full);
- *   capMenuAbove —— 弹层卡高上限 = 舞台高 − 锚位 − 顶安全距。
+ *   capMenuAbove —— 弹层卡高上限 = 舞台高 − 锚位 − 顶安全距;
+ *   clampMobileFloatRect / defaultMobileFloatRect —— mobile float (v2.0):
+ *     rect clamped into the usable band (notch/composer/short-screen edges)
+ *     + default ~2/3 × 45% top-right placement.
  * 跑法:node --test apps/web/tests/mobile-shell.test.mjs
  * (被测 .ts 走 Node>=22.6 type-stripping;纯逻辑零依赖)。
  */
@@ -16,7 +19,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
     computeKeyboardInset, resolveSheetSnap, sheetDragHeight, capMenuAbove,
+    clampMobileFloatRect, defaultMobileFloatRect,
     KEYBOARD_MIN_INSET, SHEET_FLICK_V, SHEET_SNAP_HALF, SHEET_SNAP_FULL,
+    MOBILE_FLOAT_MIN_W, MOBILE_FLOAT_MIN_H, MOBILE_FLOAT_MARGIN,
 } from '../src/lib/mobileShell.ts';
 
 test('computeKeyboardInset — iOS 键盘:layout 不缩,vv 缩出全键盘高', () => {
@@ -126,4 +131,51 @@ test('capMenuAbove — 菜单卡高上限:舞台高 − 锚位 − 顶安全距'
     /* 自定义顶距;锚位吃掉舞台 → 0,不画负高。 */
     assert.equal(capMenuAbove(640, 94, 40), 506);
     assert.equal(capMenuAbove(300, 385), 0);
+});
+
+/* 390×844 shell band prototype: no notch, composer top ~756 (88px dock). */
+const SP390 = { w: 390, h: 844, top: 0, bottom: 756, left: 0, right: 0 };
+
+test('defaultMobileFloatRect — default ~2/3 w × ~45% h, top-right with margin', () => {
+    const r = defaultMobileFloatRect(SP390);
+    assert.equal(r.w, 260, 'w = 2/3 shell width');
+    assert.equal(r.h, 380, 'h = 45% shell height (rounded)');
+    assert.equal(r.x, 390 - 0 - 260 - MOBILE_FLOAT_MARGIN, 'top-right dock within margin');
+    assert.equal(r.y, MOBILE_FLOAT_MARGIN, 'band top edge + margin');
+});
+
+test('clampMobileFloatRect — all four edges stay inside the usable band (safe-area + composer)', () => {
+    /* Notched device: top/right/bottom/left all inset; an out-of-band rect
+       clamps back inside. */
+    const sp = { w: 390, h: 844, top: 47, bottom: 756, left: 0, right: 20 };
+    const r = clampMobileFloatRect({ x: -50, y: 10, w: 420, h: 900 }, sp);
+    assert.equal(r.w, 370, 'w shrinks into band (390 − left − right)');
+    assert.equal(r.h, 709, 'h shrinks into band (756 − 47)');
+    assert.equal(r.x, 0, 'left edge returns to the band left');
+    assert.equal(r.y, 47, 'top edge returns below the notch');
+    /* Ordinary drag past the bottom (composer zone) → clamps to bottom. */
+    const r2 = clampMobileFloatRect({ x: 100, y: 800, w: 260, h: 380 }, SP390);
+    assert.equal(r2.y, 756 - 380, 'bottom edge stops at the composer top');
+});
+
+test('clampMobileFloatRect — short screens / keyboard-shrunk band below min bounds follow the band', () => {
+    /* Keyboard band ~280: the min bound can't fit → size follows the band,
+       never NaN/negative. */
+    const sp = { w: 390, h: 844, top: 47, bottom: 327, left: 0, right: 0 };
+    const r = clampMobileFloatRect({ x: 0, y: 0, w: 200, h: 500 }, sp);
+    assert.ok(r.h <= 280 && r.h > 0, `h ≤ band height: ${r.h}`);
+    assert.equal(r.y, 47);
+    assert.ok(Number.isFinite(r.x) && Number.isFinite(r.w));
+    /* Fully collapsed band (extreme) → degenerates to a 0×0 origin, no NaN. */
+    const dead = clampMobileFloatRect({ x: 10, y: 10, w: 260, h: 380 }, { w: 0, h: 0, top: 0, bottom: 0, left: 0, right: 0 });
+    assert.deepEqual(dead, { x: 0, y: 0, w: 0, h: 0 });
+});
+
+test('defaultMobileFloatRect — 430-wide shell keeps the same ratio + margin', () => {
+    const r = defaultMobileFloatRect({ w: 430, h: 932, top: 59, bottom: 820, left: 0, right: 0 });
+    assert.equal(r.w, Math.round(430 * (2 / 3)));
+    assert.equal(r.h, Math.round(932 * 0.45));
+    assert.equal(r.x, 430 - r.w - MOBILE_FLOAT_MARGIN);
+    assert.equal(r.y, 59 + MOBILE_FLOAT_MARGIN, 'below the Dynamic Island + margin');
+    assert.ok(r.w >= MOBILE_FLOAT_MIN_W && r.h >= MOBILE_FLOAT_MIN_H, 'not below min bounds');
 });
