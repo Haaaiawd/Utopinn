@@ -31,6 +31,12 @@ apps/web/src/cardapp/
 - `panel.ready` 握手:面板加载完先握手拿 capability 清单(mount 授权集),
   未授权 method 直接 `denied` 错误,不落服务端
 
+## 楼层事件 freshness  invariant(2026-11-28,PR #79)
+
+`chat_changed` / floor event 必须在宿主 chat snapshot 刷新**之后**派发。面板收到事件时读到的楼层数据必须已经包含该事件对应的用户楼/角色楼;否则 CardApp 会用旧快照做状态迁移(掌门卡 end-day fallback 就是实例)。若事件因 snapshot latency 错过窗口,panel-shim 要在 snapshot landing 后 replay,而不是静默丢弃。
+
+验收参照 `tests/cardapp-repro/wire-repro.mjs`:真实 panel-shim + 真实掌门卡 bundle + 真实 CardAppHost/PanelBridge wire,覆盖 same-chat diff、真实切换对照、重复 user-floor announcement、chat_get 延迟 replay。
+
 ## 边界
 
 - iframe `sandbox` 默认最严:`allow-scripts` + 视 manifest `sameOrigin`

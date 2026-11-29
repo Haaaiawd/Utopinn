@@ -4,7 +4,7 @@
     "name": "Utopinn",
     "status": "building",
     "created_at": "2026-11-02T08:47:52.367Z",
-    "updated_at": "2026-11-28T01:23:01.078Z"
+    "updated_at": "2026-11-29T02:57:18.772Z"
   },
   "understanding": {
     "confirmed": [
@@ -367,6 +367,30 @@
         "text": "2026-11-16 总簿浮钮换用户生成素材：精致线装总簿 PNG(/mnt/c/Users/11341/Downloads)自带tRNS透明通道,裁边缩放421x420存cardapp/assets/ui/zongbu.webp(17KB)。dressLaunch改注入img走__zbp候选链:__ZB_PORTRAITS['ui/zongbu.webp']→ASSET_ROOT assets/ui/→assetBase,全挂退印章字;ZB_BOOK_SVG仅作无候选兜底。_bundle_jsr自动内联(资产walk含ui/)、_embed_app 72文件。agent-browser实测#ovl浮钮natural 421x420渲染正常;PNG 8348198 bytes校验全绿。技能升级盘点:npx skills check一键升9个(find-skills/humanizer-zh/copywriting/vercel-react-best-practices/skill-creator/agent-browser/zhangxuefeng-perspective/design-taste-frontend/skillhome);14个上游已删成孤儿(nexus-mapper/drawio-flowchart/taste-skill家12个)本地冻结;lark系+自研征文报告类无上游靠手改;skillhome状态97技能1346链接,agents目录10个Reals待sync。WSL无sudo→agent-browser/playwright浏览器跑不了,用Windows npx agent-browser验收。",
         "source": "conversation",
         "at": "2026-11-16T11:38:48.561Z"
+      },
+      {
+        "id": "F-061",
+        "text": "2026-11-28 local main was synchronized to origin/main at edb2043 (PR #79); the previously missing cloud lanes are now represented in the work map as TASK-076 through TASK-082 and are done.",
+        "source": "conversation",
+        "at": "2026-11-29T02:57:18.763Z"
+      },
+      {
+        "id": "F-062",
+        "text": "The current work map is 81 tasks: 75 done, 2 open (TASK-050 theater flagship, TASK-062 group chat UI), 3 blocked (TASK-028 mobile foundation, TASK-035 legacy convergence oracle decision, TASK-065 branch/bookmark direction), and TASK-066 active.",
+        "source": "conversation",
+        "at": "2026-11-29T02:57:18.770Z"
+      },
+      {
+        "id": "F-063",
+        "text": "Cloud-workspace migration truth is documented in .skeinn/design/cloud-workspace.md: Node >=24, pnpm install/build order, protocol dist build requirement, POSIX-local dataRoot discipline, registration/secrets cautions, and minimum verification checklist.",
+        "source": "conversation",
+        "at": "2026-11-29T02:57:18.770Z"
+      },
+      {
+        "id": "F-064",
+        "text": "Account policy is narrowed to private-instance controlled onboarding: admin-created accounts or invite-code registration; no open SaaS account system. New-account starter content provisioning is copy-only, atomic, quota-aware, non-fatal, and never overwriting.",
+        "source": "conversation",
+        "at": "2026-11-29T02:57:18.770Z"
       }
     ],
     "assumptions": [
@@ -761,7 +785,8 @@
     "D-016",
     "D-017",
     "D-018",
-    "D-019"
+    "D-019",
+    "D-020"
   ],
   "clarify": {
     "active": false,

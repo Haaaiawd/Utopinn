@@ -37,12 +37,11 @@
 
 ## 登录/账户
 
-**决策:不造账号系统。** 个人云边界(PROJECT.md),注册体系是另一个产品。
+**决策:不造 SaaS 账号系统;但私有实例允许「受控开户」。** 个人云边界仍成立——不做开放注册、订阅、密码邮箱找回、组织/权限矩阵这类产品级账号体系。2026-11-27 后,账户面收窄为三条已落地能力:
 
-- 账户 dock 接真 handle/session(现在 "haa" 硬编码);
-- LAN 配对补完(offer/import 半成品)——手机扫码进自己服务端;
-- 可选单密码闸,仅当服务端暴露公网;
-- 多 handle 隔离沿用 ST 现成实现,不深化。
+- 多 handle 隔离沿用 ST/Luker 现成实现,不深化;
+- SPA 第一方 `LoginLanding` + session 登录是正式前门,legacy 登录页只服务 legacy harness;
+- `accountRegistration.enabled` 默认关;开启时可用 admin 铸邀请码 gate 自助注册,新账户经统一 `provisionNewAccount` 播 starter 内容(见 `multi-user.md` 与 `content-provisioning.md`)。
 
 ## 前端
 

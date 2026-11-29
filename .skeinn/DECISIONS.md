@@ -307,3 +307,12 @@ Current truth belongs in PROJECT.md and linked design documents. This file prese
 - Changed: apps/server/src/server-main.js, apps/server/tests/login-spa-fallback.test.mjs, apps/server/src/services/seed-content.js, apps/server/src/endpoints/users-public.js, apps/server/scripts/seed-accounts.js, apps/server/tests/seed-content.test.js, apps/server/tests/seed-pool.test.mjs
 - Affected tasks: TASK-075
 - At: 2026-11-28T01:23:01.078Z
+
+## D-2026-11-29-cloud-workspace: Cloud workspace uses source-of-truth docs plus POSIX-local runtime data
+
+- Current decision: Migrate development work to the cloud with the repository and .skeinn as the shared truth source, while keeping runtime dataRoot/scratch on POSIX-local disk rather than network or object-storage-mounted filesystems.
+- Rationale: sqlite, atomic rename, seed publishing, and test scratch all depend on normal filesystem semantics; WSL 9P already showed that a mismatched mounted filesystem can wedge the server. This keeps the workspace portable without weakening runtime correctness.
+- Source: conversation
+- Supersedes: none
+- Affects: .skeinn/design/cloud-workspace.md, .skeinn/STRUCTURE.md, .skeinn/PROJECT.md
+- Recorded: 2026-11-29T02:57:18.770Z

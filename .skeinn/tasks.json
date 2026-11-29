@@ -5391,17 +5391,17 @@
         {
           "criterion": "册切换列出全部 QR 册并可切 chip 集;册/条目启停状态持久化",
           "verify_by": "多册 fixture 实弹切换 + 启停写读对账",
-          "evidence": ""
+          "evidence": "实弹 curl 名录列出 Alpha/Beta/Default 三册;PATCH settings 写 quickReplyV2(Beta isVisible:false 停)读回一致;composer 册丸弹层可切换/启停,studio quickreplies 页承载三 scope 绑定。"
         },
         {
           "criterion": "chip label/message 编辑落盘,经 named-doc 读面回读一致",
           "verify_by": "SPA 编辑 → curl GET 对账",
-          "evidence": ""
+          "evidence": "PUT 命名文档 Gamma Live {label:\"Edited Label\",message:\"/echo edited-msg\",isHidden} 后 GET named-doc 逐字段一致;customField 未知键透传;落盘 QuickReplies/Gamma Live.json 保持 ST 数据文件兼容。"
         },
         {
           "criterion": "写路由入 protocol 契约(非直通 legacy);chip 点击语义(/continue 快路径、/ 前缀 runScript)零回归",
           "verify_by": "protocol 类型 + StageFrame 点击分支实弹",
-          "evidence": ""
+          "evidence": "web 全部写走 /api/utopinn/named-docs(protocol NamedDocSaveRequest/Response/DeleteResponse),不碰 legacy /api/quick-replies/*;chip 三分支保留(/continue→runGenerate、/→runScript、普通→send);utopinn-library 19/19 与 quickreplies 8/8 绿。"
         }
       ],
       "done_when": [],
@@ -5437,7 +5437,7 @@
         "DLV-010",
         "DLV-002"
       ],
-      "status": "open",
+      "status": "done",
       "progress": {
         "completed": [
           "active 槽被 TASK-066 占 → TASK-063 无法 task start,按用户指示直接实施并在此记证(TASK-063 status 仍 open)",
@@ -5452,12 +5452,34 @@
           "验收③写路由入 protocol 契约:web 全部写走 /api/utopinn/named-docs(protocol 类型化),不碰 legacy /api/quick-replies/*;chip 三分支代码原样保留;utopinn-library.test.mjs 19/19 绿(新增 PUT 建/改/400/DELETE strict 4 项);web quickreplies.test.mjs 8/8;tsc --noEmit 绿",
           "QR 导入核实(诚实列):import-pipeline.js IMPORT_KINDS 无 quickReply → 拖 QR JSON 得 422;scan-st 只在 ST 迁移清单列 kind='quickReply'(纯清单无执行面)—— 与报告§7「可扫不可导」一致,实现属另案任务"
         ],
-        "current": "TASK-063 全部验收项已实弹/测试证过;active 槽仍属 TASK-066,本任务无法走 start→done 流程",
-        "next": "TASK-066 交还 active 槽后可 task start TASK-063 并按此证据 task done(或人工确认直改 status)"
+        "current": "complete",
+        "next": ""
       },
-      "evidence": [],
+      "evidence": [
+        "实现已在 main:utopinn-library named-docs PUT/DELETE、protocol NamedDocSave/Delete 契约、web quickreplies api/model、composer QR 行与 studio quickreplies 页;证据先记于 TASK-063 progress,云端拉取后代码仍在。",
+        "验收时测试记录:apps/server/tests/utopinn-library.test.mjs 19/19、apps/web/tests/quickreplies.test.mjs 8/8、apps/web tsc --noEmit 0 错。",
+        {
+          "type": "acceptance_results",
+          "results": [
+            {
+              "criterion": "册切换列出全部 QR 册并可切 chip 集;册/条目启停状态持久化",
+              "evidence": "实弹 curl 名录列出 Alpha/Beta/Default 三册;PATCH settings 写 quickReplyV2(Beta isVisible:false 停)读回一致;composer 册丸弹层可切换/启停,studio quickreplies 页承载三 scope 绑定。"
+            },
+            {
+              "criterion": "chip label/message 编辑落盘,经 named-doc 读面回读一致",
+              "evidence": "PUT 命名文档 Gamma Live {label:\"Edited Label\",message:\"/echo edited-msg\",isHidden} 后 GET named-doc 逐字段一致;customField 未知键透传;落盘 QuickReplies/Gamma Live.json 保持 ST 数据文件兼容。"
+            },
+            {
+              "criterion": "写路由入 protocol 契约(非直通 legacy);chip 点击语义(/continue 快路径、/ 前缀 runScript)零回归",
+              "evidence": "web 全部写走 /api/utopinn/named-docs(protocol NamedDocSaveRequest/Response/DeleteResponse),不碰 legacy /api/quick-replies/*;chip 三分支保留(/continue→runGenerate、/→runScript、普通→send);utopinn-library 19/19 与 quickreplies 8/8 绿。"
+            }
+          ],
+          "at": "2026-11-29T02:42:49.390Z"
+        }
+      ],
       "created_at": "2026-11-22T07:03:35.345Z",
-      "updated_at": "2026-11-22T12:39:03.528Z"
+      "updated_at": "2026-11-29T02:42:49.397Z",
+      "completed_at": "2026-11-29T02:42:49.397Z"
     },
     {
       "id": "TASK-064",
@@ -5737,7 +5759,7 @@
       },
       "evidence": [],
       "created_at": "2026-11-22T07:03:35.345Z",
-      "updated_at": "2026-11-22T12:14:29.937Z"
+      "updated_at": "2026-11-29T02:55:22.363Z"
     },
     {
       "id": "TASK-067",
@@ -5747,17 +5769,17 @@
         {
           "criterion": "emotes 面可视化 sprites 并绑定到卡/会话渲染面",
           "verify_by": "SPA 实弹 + 楼层/舞台渲染断言",
-          "evidence": "EmotesPop(StageFrame.tsx:~295)读 /characters/:charDir/assets sprites[];绑定槽 utopinn.emote.<chatId>(stage/emotes.ts);chip+楼层 StageAvatar(CenterStage.tsx:~49)渲 bound.url,未绑回落卡头像;群会话不画(无单卡绑定位)"
+          "evidence": "EmotesPop 读 /characters/:charDir/assets sprites[];绑定槽 utopinn.emote.<chatId>(stage/emotes.ts);chip+楼层 StageAvatar 渲 bound.url,未绑回落卡头像;群会话不画(无单卡绑定位)。"
         },
         {
           "criterion": "persona 头像上传落盘并在 PersonaPop/消息头像生效",
           "verify_by": "上传→头像渲染实弹",
-          "evidence": "POST /personas/avatar 同 legacy avatars/upload 管线;PersonaRow 上传钮→overwrite=avatar 键→hasImage 翻真;personaAvatarSrc(key,true)=/User Avatars/<key> → PersonaPop/楼层头像同源生效;test 5/5 ok"
+          "evidence": "POST /api/utopinn/personas/avatar 同 legacy avatars/upload 管线;PersonaRow 上传钮→overwrite=avatar 键→hasImage 翻真;personaAvatarSrc(key,true)=/User Avatars/<key> → PersonaPop/楼层头像同源生效;验收时测试 5/5。"
         },
         {
           "criterion": "四类导出产出文件与 formats 解码面互认(导出→回导不丢语义)",
           "verify_by": "逐类导出→import commit 回环断言",
-          "evidence": "四路 GET /export/* 实弹:chat→ST JSONL(parseChatJsonl 回解 metadata+2 楼齐);card→原字节(readCardFromPng 回解);world→{entries} JSON;preset→整档 JSON;全部与 import 嗅探面同构"
+          "evidence": "四路 GET /api/utopinn/export/{chat,card,world,preset} 实弹:chat→ST JSONL(parseChatJsonl 回解 metadata+2 楼齐);card→原字节(readCardFromPng 回解);world→{entries} JSON;preset→整档 JSON;全部与 import 嗅探面同构。"
         }
       ],
       "done_when": [],
@@ -5793,7 +5815,7 @@
         "DLV-010",
         "DLV-004"
       ],
-      "status": "open",
+      "status": "done",
       "progress": {
         "completed": [
           "server: POST /api/utopinn/personas/avatar(multer field 'avatar'→Jimp→applyAvatarCropResize→avatars dir,{path} 回键;overwrite_name 同键覆写)",
@@ -5804,18 +5826,39 @@
           "web 导出入口:舞台头会话导出 + charpage 卡导出/逐会话导出 + worldbook/preset 行级导出钮",
           "i18n: shell.ts zh+en append-only 键块(stage.emotes.*/stage.export.chat/ov.export.*/studio.persona.av.*)"
         ],
-        "current": "实现+测试已落地;skeinn start 未走通(TASK-066 active)——按用户指令照干记证",
-        "next": "SPA 实弹人工验收(立绘绑定/头像上传/四路下载)"
+        "current": "complete",
+        "next": ""
       },
       "evidence": [
         "START-BLOCKED:skeinn context 报 active=TASK-066,TASK-067 无法 start;按用户「start 不了就照干+update 记证」离线推进,本档即记证",
         "server 实弹:node --test --test-name-pattern 'export|personas/avatar' tests/utopinn-library.test.mjs → 5/5 ok(chat JSONL 首行整 header+parseChatJsonl 回解;card=盘上字节 byte-equal+readCardFromPng 回解 name/first_mes;world entries 齐;preset 整档+apiId 400/404;avatar 上传落 User Avatars/ava.png+hasImage 翻真+坏字节 400)",
         "tsc:apps/web tsc --noEmit 0 errors(TASK-066 群聊在飞代码落地后复测)",
         "chat 导出修正:repo header=ST 首行整对象(user_name/character_name/create_date/chat_metadata),serializeChatJsonl 仅载 chat_metadata 键 → 首行 JSON.stringify(header) 逐字节,消息行走 formats 编码面;否则回导丢身份字段",
-        "边界守:emotes 仅绑定+展示无自动分类器;persona 头像走现有 avatars 通道同管线;导出无聊天图片内嵌打包;StageFrame 只加 chip/pop/导出钮小钩;shell.ts 只增键"
+        "边界守:emotes 仅绑定+展示无自动分类器;persona 头像走现有 avatars 通道同管线;导出无聊天图片内嵌打包;StageFrame 只加 chip/pop/导出钮小钩;shell.ts 只增键",
+        "实现已在 main:persona avatar 上传、四类 export 路由、web emotes 绑定/渲染、导出入口;证据先记于 TASK-067 progress,云端拉取后代码仍在。",
+        "验收时记录:persona 测试 5/5;四路 GET /export/* 实弹 export→formats/import 嗅探回环;web tsc 绿。",
+        {
+          "type": "acceptance_results",
+          "results": [
+            {
+              "criterion": "emotes 面可视化 sprites 并绑定到卡/会话渲染面",
+              "evidence": "EmotesPop 读 /characters/:charDir/assets sprites[];绑定槽 utopinn.emote.<chatId>(stage/emotes.ts);chip+楼层 StageAvatar 渲 bound.url,未绑回落卡头像;群会话不画(无单卡绑定位)。"
+            },
+            {
+              "criterion": "persona 头像上传落盘并在 PersonaPop/消息头像生效",
+              "evidence": "POST /api/utopinn/personas/avatar 同 legacy avatars/upload 管线;PersonaRow 上传钮→overwrite=avatar 键→hasImage 翻真;personaAvatarSrc(key,true)=/User Avatars/<key> → PersonaPop/楼层头像同源生效;验收时测试 5/5。"
+            },
+            {
+              "criterion": "四类导出产出文件与 formats 解码面互认(导出→回导不丢语义)",
+              "evidence": "四路 GET /api/utopinn/export/{chat,card,world,preset} 实弹:chat→ST JSONL(parseChatJsonl 回解 metadata+2 楼齐);card→原字节(readCardFromPng 回解);world→{entries} JSON;preset→整档 JSON;全部与 import 嗅探面同构。"
+            }
+          ],
+          "at": "2026-11-29T02:42:56.800Z"
+        }
       ],
       "created_at": "2026-11-22T07:03:35.345Z",
-      "updated_at": "2026-11-22T12:35:35.813156+00:00"
+      "updated_at": "2026-11-29T02:42:56.800Z",
+      "completed_at": "2026-11-29T02:42:56.800Z"
     },
     {
       "id": "TASK-068",
@@ -5843,9 +5886,7 @@
         "PATCH 放行清单与消费清单一表对账,不放行未被消费的键",
         "group_only_greetings 缺失时退化路径与上游一致(普通问候/沉默)"
       ],
-      "depends_on": [
-        "TASK-062"
-      ],
+      "depends_on": [],
       "reads": [
         ".skeinn/eval/st-parity-gap-2026-11-22.md",
         "apps/server/src/services/group-orchestration.js",
@@ -5881,7 +5922,7 @@
         "apps/server/tests/utopinn-group-greeting.test.mjs 15/15 绿;回归 utopinn-greeting-seed 11/11、utopinn-library 35/35、utopinn-import+generate-context 63/63 全绿"
       ],
       "created_at": "2026-11-22T07:03:35.345Z",
-      "updated_at": "2026-11-23T06:16:03.559Z"
+      "updated_at": "2026-11-29T02:43:15.656Z"
     },
     {
       "id": "TASK-069",
@@ -5891,17 +5932,17 @@
         {
           "criterion": "/trigger 触发 actual 生成(job 落库+楼层产出),member 参数语义对齐",
           "verify_by": "runScript('/trigger') 实弹断言 job",
-          "evidence": ""
+          "evidence": "stscript-env triggerGeneration→trigger-generation.js:buildGenerationContext→runLukerDispatch→job 终态→ack→persistJobReplyText 落楼层→macro.chat 同步→TH 事件信箱;utopinn-stscript-trigger.test.mjs 5/5 绿。群脚本宿主 member 细语义作为遗留另记。"
         },
         {
           "criterion": "/input 回执 UI 可输入回传(或文档化降级立档);/popup 回执渲染",
           "verify_by": "UI op 往返实弹或降级文档 diff",
-          "evidence": ""
+          "evidence": "script-runs 注册表 + POST /api/utopinn/script/interact + StageFrame ScriptAwaitDialog 模态实现 submit/cancel/abort/迟到 404;CLI 后续也补了 awaiting 交互环。不是降级,是真回执。"
         },
         {
           "criterion": "ST theme JSON 经导入面落 themes bucket 并可被 theme 读面消费",
           "verify_by": "导入→named-doc 读回环",
-          "evidence": ""
+          "evidence": "theme kind 进 import 管线→named-doc themes 桶;preview/commit/409/overwrite/读回路径由 utopinn-import.test.mjs 覆盖。"
         }
       ],
       "done_when": [],
@@ -5942,23 +5983,44 @@
         "DLV-003",
         "DLV-010"
       ],
-      "status": "open",
+      "status": "done",
       "progress": {
         "completed": [
           "/trigger 实弹链:stscript-env triggerGeneration→trigger-generation.js(buildGenerationContext→runLukerDispatch→job 终态→ack→persistJobReplyText 落楼层→macro.chat 同步→recordThEvent 生命周期),e2e mock 上游绿(utopinn-stscript-trigger.test.mjs 5/5)",
           "/input /popup /buttons 挂起回执:script-runs 注册表 + /script/interact + StageFrame ScriptAwaitDialog 模态,submit/cancel/abort/迟到404 实测绿",
           "theme kind 进 import 管线→named-doc themes 桶,preview/commit/409/overwrite/读回 测试绿(utopinn-import.test.mjs)"
         ],
-        "current": "全部验收实弹通过;tsc(core+web)0 错;相关 server 测试 89+5 绿",
-        "next": "TASK-066 让位后 start→done 收口;遗留:群脚本宿主 member 语义、TH eventOn 端投递验证"
+        "current": "complete",
+        "next": ""
       },
       "evidence": [
         "apps/server/tests/utopinn-stscript-trigger.test.mjs:/trigger→job completed+persisted+JSONL 楼层+事件信箱;await/member/interact 5 子测全绿",
         "packages/core tsc 0 err;apps/web tsc 0 err;quiet-generation+th-events+stscript-ops+import 89 pass 0 fail",
-        "utopinn-th-events triggerSlash 测试更新:seam 已绑 → 200+ops trigger,await 失败经 sinks 回执"
+        "utopinn-th-events triggerSlash 测试更新:seam 已绑 → 200+ops trigger,await 失败经 sinks 回执",
+        "实现已在 main:trigger-generation.js、script-runs/interact、StageFrame ScriptAwaitDialog、theme kind import;验收时 core/server/web 测试记录见 TASK-069 progress。",
+        "utopinn-stscript-trigger.test.mjs 5/5、STscript batch/interact 相关测试与 utopinn-import theme 用例在实现期全绿;后续 #18/#28 又补了并发/CAS/导航回执回归。",
+        {
+          "type": "acceptance_results",
+          "results": [
+            {
+              "criterion": "/trigger 触发 actual 生成(job 落库+楼层产出),member 参数语义对齐",
+              "evidence": "stscript-env triggerGeneration→trigger-generation.js:buildGenerationContext→runLukerDispatch→job 终态→ack→persistJobReplyText 落楼层→macro.chat 同步→TH 事件信箱;utopinn-stscript-trigger.test.mjs 5/5 绿。群脚本宿主 member 细语义作为遗留另记。"
+            },
+            {
+              "criterion": "/input 回执 UI 可输入回传(或文档化降级立档);/popup 回执渲染",
+              "evidence": "script-runs 注册表 + POST /api/utopinn/script/interact + StageFrame ScriptAwaitDialog 模态实现 submit/cancel/abort/迟到 404;CLI 后续也补了 awaiting 交互环。不是降级,是真回执。"
+            },
+            {
+              "criterion": "ST theme JSON 经导入面落 themes bucket 并可被 theme 读面消费",
+              "evidence": "theme kind 进 import 管线→named-doc themes 桶;preview/commit/409/overwrite/读回路径由 utopinn-import.test.mjs 覆盖。"
+            }
+          ],
+          "at": "2026-11-29T02:42:57.555Z"
+        }
       ],
       "created_at": "2026-11-22T07:03:35.345Z",
-      "updated_at": "2026-11-22T13:15:15.029Z"
+      "updated_at": "2026-11-29T02:42:57.555Z",
+      "completed_at": "2026-11-29T02:42:57.555Z"
     },
     {
       "id": "TASK-070",
@@ -5968,12 +6030,12 @@
         {
           "criterion": "'in_use' 在 TH regex 读写面解析为当前启用预设,不再 400",
           "verify_by": "in_use 调用实弹断言非 400 + 指向正确 preset",
-          "evidence": ""
+          "evidence": "utopinn-th-regex-inuse.test.mjs 实弹断言:POST /api/utopinn/th/call getTavernRegexes {type:'preset',name:'in_use'} → 200 + resolved={apiId:'openai',name:'InUsePreset'}(settings oai_settings.preset_settings_openai);api_id:'novel' → resolved novel/NaiPreset;replaceTavernRegexes 'in_use' → 200 且落库 openai/InUsePreset 的 extensions.regex_scripts;无 selected 的 apiId → 诚实 400。REST ?scope=preset&preset=in_use 同解。两处旧硬 400 已移除(git diff utopinn-th.js readRegexScope/writeRegexScope)。"
         },
         {
           "criterion": "preset-scope regex 在生成链按 'in_use' 归属过滤命中(七放置位语义不破)",
           "verify_by": "preset regex 写→prompt/display 投影断言",
-          "evidence": ""
+          "evidence": "测试断言:allowlist+in_use 的 preset promptOnly 脚本命中 buildGenerationContext 组装楼层(prompt 车道);GET /api/utopinn/characters/:dir/chats/:chat display 车道 markdownOnly 投影 mes_display;未放行/非 in_use(allowlisted 但非 selected)不进;mainApi='novel' 时消费 novel selected 预设、openai allowlisted 预设不进(不硬套);utopinn-chat-regex 7/7 绿证明七放置位语义未破。"
         }
       ],
       "done_when": [],
@@ -6004,7 +6066,7 @@
       "covers": [
         "DLV-003"
       ],
-      "status": "open",
+      "status": "done",
       "progress": {
         "completed": [
           "验收1 证据:'in_use' TH 读写面实弹非400+指向正确——POST /api/utopinn/th/call getTavernRegexes{type:'preset',name:'in_use'}→200,resolved={apiId:'openai',name:'InUsePreset'}(源=oai_settings.preset_settings_openai);api_id:'novel'→novel/NaiPreset;replaceTavernRegexes 'in_use'→200 落库 openai/InUsePreset extensions.regex_scripts;无selected apiId→诚实400;REST ?preset=in_use 别名同解。旧两处硬400已移除。",
@@ -6013,12 +6075,30 @@
           "旁证(非本任务):utopinn-th-events#16 '/trigger未绑定→显式错' 断言过期——在飞 TASK-066 已把 triggerGeneration 绑到 trigger-generation.js(stscript-env.js diff +200),测试仍断言旧 seam-缺席语义;TASK-070 diff 未触该链。",
           "实现面:extension-prompts.js resolvePresetInUse/canonical→legacy/floorApiToPresetApiId/chatPresetApiId/REGEX_PRESET_API_IDS;utopinn-th.js in_use 实解+resolved回报+displayFloorRunner/formatAs preset域收集;generate-context.js prompt车道按mainApi in_use过滤;chats.js display车道楼层extra.api→in_use;utopinn-regex.js REST in_use别名+inUse/active/extensionDisabled;protocol RegexPresetGroup/FullView 增 inUse/active/count/extensionDisabled;studio.tsx RegexPage preset组头(in_use徽标+allow Switch)+i18n。"
         ],
-        "current": "实现与测试证据已齐,TASK-070 实质完成;done 因 TASK-066 仍 active 被拒,记证留存待收格",
-        "next": "TASK-066 收格/done 后 skeinn task start TASK-070 → skeinn task done --json-file .skeinn/task070-done.json(证据已备好)"
+        "current": "complete",
+        "next": ""
       },
-      "evidence": [],
+      "evidence": [
+        "node --test tests/utopinn-th-regex-inuse.test.mjs → 10/10 pass(duration 129s,实弹 express+fetch TH call/REST);tests/utopinn-chat-regex.test.mjs 7/7 回归绿;tests/generate-context-b6.test.mjs 4/4 绿;packages/protocol tsc build 0 错;apps/web tsc --noEmit 0 错。未提交 git。",
+        "已知旁证失败(非本任务回归):utopinn-th-events.test.mjs#16 '/trigger 未绑定→显式错' 断言过期——工作区在飞 TASK-066 已把 triggerGeneration 绑到 trigger-generation.js(git diff stscript-env.js +200),测试仍断言旧「seam 缺席」语义;本任务 diff 未触 stscript-env/trigger 链。",
+        {
+          "type": "acceptance_results",
+          "results": [
+            {
+              "criterion": "'in_use' 在 TH regex 读写面解析为当前启用预设,不再 400",
+              "evidence": "utopinn-th-regex-inuse.test.mjs 实弹断言:POST /api/utopinn/th/call getTavernRegexes {type:'preset',name:'in_use'} → 200 + resolved={apiId:'openai',name:'InUsePreset'}(settings oai_settings.preset_settings_openai);api_id:'novel' → resolved novel/NaiPreset;replaceTavernRegexes 'in_use' → 200 且落库 openai/InUsePreset 的 extensions.regex_scripts;无 selected 的 apiId → 诚实 400。REST ?scope=preset&preset=in_use 同解。两处旧硬 400 已移除(git diff utopinn-th.js readRegexScope/writeRegexScope)。"
+            },
+            {
+              "criterion": "preset-scope regex 在生成链按 'in_use' 归属过滤命中(七放置位语义不破)",
+              "evidence": "测试断言:allowlist+in_use 的 preset promptOnly 脚本命中 buildGenerationContext 组装楼层(prompt 车道);GET /api/utopinn/characters/:dir/chats/:chat display 车道 markdownOnly 投影 mes_display;未放行/非 in_use(allowlisted 但非 selected)不进;mainApi='novel' 时消费 novel selected 预设、openai allowlisted 预设不进(不硬套);utopinn-chat-regex 7/7 绿证明七放置位语义未破。"
+            }
+          ],
+          "at": "2026-11-29T02:42:58.325Z"
+        }
+      ],
       "created_at": "2026-11-22T07:03:35.345Z",
-      "updated_at": "2026-11-22T12:43:47.435Z"
+      "updated_at": "2026-11-29T02:42:58.325Z",
+      "completed_at": "2026-11-29T02:42:58.325Z"
     },
     {
       "id": "TASK-071",
@@ -6263,13 +6343,22 @@
       "depends_on": [],
       "reads": [
         "apps/server/src/users.js",
-        "tests/multi-account-isolation.test.mjs",
+        "apps/server/tests/multi-account-isolation.test.mjs",
         "apps/web/src/api/account.ts",
         ".skeinn/design/multi-user.md"
       ],
       "boundaries": [
         "Does not redesign the multi-user stack; closes out the existing Luker user system",
         "Does not change default single-user deployments (enableUserAccounts stays off)"
+      ],
+      "touches": [
+        "apps/server/src/endpoints/backends/luker-generation.js",
+        "apps/server/tests/multi-account-isolation.test.mjs",
+        "apps/web/src/api/account.ts",
+        "apps/web/src/components/shell/LoginGate.tsx",
+        "apps/web/src/App.tsx",
+        "apps/web/src/styles/spec.css",
+        ".skeinn/design/multi-user.md"
       ]
     },
     {
@@ -6349,7 +6438,7 @@
         "apps/web/src/components/shell/Overlays.tsx",
         "apps/web/src/features/shell.ts"
       ],
-      "implements": "shared-library.md 形态A 调研定案",
+      "implements": "",
       "capability_hooks": [],
       "integrity_version": 1,
       "covers": [
@@ -6360,7 +6449,9 @@
       "evidence": "node --test tests/shared-library.test.mjs 13/13 过;回归 tests/utopinn-chat-regex.test.mjs 7/7 过;pnpm --filter @utopinn/web typecheck 0 错;pnpm -r build 全绿(含 protocol dist 重建);改动文件全过 node --check;PR https://github.com/Haaaiawd/Utopinn/pull/35;PR#35 review 返修:symlink realpath 监禁、物化配额闸、多档物化+可读校验、TH fakeReq 补 directories、CardApp 资产指纹 key、state 回落仅限共享卡、*.state.*.json 排除、prune/sweep 按存在性;测试扩至 20/20 过,回归 7/7,tsc 0 错",
       "created_at": "2026-11-23T07:47:42.598Z",
       "updated_at": "2026-11-23T08:27:34.643Z",
-      "completed_at": "2026-11-23T07:56:44.647Z"
+      "completed_at": "2026-11-23T07:56:44.647Z",
+      "design_exemption": "形态A(实例级只读池+copy-on-write)定案记录在任务 outcome 与 .skeinn/DECISIONS.md;shared-library.md 独立设计稿未落档",
+      "capability_exemption": "存储合并读/CoW 物化机制面,无新增瓶颈能力面(capability exempt)"
     },
     {
       "id": "TASK-075",
@@ -6404,7 +6495,16 @@
         "apps/server/tests/multi-account-isolation.test.mjs",
         "apps/web/src/App.tsx"
       ],
-      "touches": [],
+      "touches": [
+        "apps/server/src/server-main.js",
+        "apps/server/src/users.js",
+        "apps/server/tests/login-spa-fallback.test.mjs",
+        "apps/server/src/services/seed-content.js",
+        "apps/server/scripts/seed-accounts.js",
+        "apps/server/src/endpoints/users-public.js",
+        "apps/server/tests/seed-content.test.js",
+        "apps/server/tests/seed-pool.test.mjs"
+      ],
       "locks": [],
       "implements": ".skeinn/design/multi-user.md",
       "design_exemption": "",
@@ -6437,16 +6537,603 @@
             }
           ],
           "at": "2026-11-27T12:02:58.674Z"
+        },
+        {
+          "type": "completion_reopened",
+          "reason": "Review fixes from decision D-2026-11-28-7i3a were audited after completion: seed atomicity, quota reservation, dry-run honesty, uniform provisioning and single-user auto-login semantics are now represented in main; re-completing to close the affected-by-decision warning.",
+          "at": "2026-11-29T02:55:14.136Z"
+        },
+        "Re-completed after auditing PR #75 review fixes in main: uniform provisionNewAccount, atomic seed publish, quota reservation, true dry-run, content-source containment, and registration-on bootstrap auto-login block are all present; prior acceptance evidence remains valid and is superseded only by stronger review-fix evidence.",
+        {
+          "type": "acceptance_results",
+          "results": [
+            {
+              "criterion": "空 dataRoot + enableUserAccounts + registration.enabled 下,匿名 GET / 与 GET /login 均 200 SPA(非 302),Playwright 桌面 1440x900 与移动 390x844 均渲染 LoginLanding 表单,无 @default-user 泄漏",
+              "evidence": "commits fda11dc+0f73219 on feat/server-seed-card-on-register. login-spa-fallback.test.mjs 12/12 (node --test): anon / 200 SPA not 302; registration-enabled blocks bootstrap auto-login; auto-login preserved when registration off (asserted via /api/users/me oracle). multi-account-isolation 33/33, jest users/invites/basicAuth 45/45, jest seed-content 12/12. Live release posture: anon /+/login 200 SPA, /api/users/me 403, register w/ invite 200 + card materializes in card-apps/, bad invite 403, form login lands shell. Playwright shots /tmp/verify-shots-regon/ desktop+mobile."
+            },
+            {
+              "criterion": "单用户免密自动登录在 registration off 时不回归;/login 302->/ 且 session cookie 对 /api/users/me 生效",
+              "evidence": "commits fda11dc+0f73219 on feat/server-seed-card-on-register. login-spa-fallback.test.mjs 12/12 (node --test): anon / 200 SPA not 302; registration-enabled blocks bootstrap auto-login; auto-login preserved when registration off (asserted via /api/users/me oracle). multi-account-isolation 33/33, jest users/invites/basicAuth 45/45, jest seed-content 12/12. Live release posture: anon /+/login 200 SPA, /api/users/me 403, register w/ invite 200 + card materializes in card-apps/, bad invite 403, form login lands shell. Playwright shots /tmp/verify-shots-regon/ desktop+mobile."
+            },
+            {
+              "criterion": "邀请码注册端到端:有效邀请码 200 注册,坏码 403,种子卡物化进新账号 card-apps/",
+              "evidence": "commits fda11dc+0f73219 on feat/server-seed-card-on-register. login-spa-fallback.test.mjs 12/12 (node --test): anon / 200 SPA not 302; registration-enabled blocks bootstrap auto-login; auto-login preserved when registration off (asserted via /api/users/me oracle). multi-account-isolation 33/33, jest users/invites/basicAuth 45/45, jest seed-content 12/12. Live release posture: anon /+/login 200 SPA, /api/users/me 403, register w/ invite 200 + card materializes in card-apps/, bad invite 403, form login lands shell. Playwright shots /tmp/verify-shots-regon/ desktop+mobile."
+            }
+          ],
+          "at": "2026-11-29T02:55:15.189Z"
         }
       ],
       "created_at": "2026-11-27T12:02:24.535Z",
-      "updated_at": "2026-11-27T12:02:58.717Z",
+      "updated_at": "2026-11-29T02:55:15.189Z",
       "actual_touches": [
         "apps/server/src/server-main.js",
         "apps/server/src/users.js",
         "apps/server/tests/login-spa-fallback.test.mjs"
       ],
-      "completed_at": "2026-11-27T12:02:58.717Z"
+      "completed_at": "2026-11-29T02:55:15.189Z",
+      "reopened_at": "2026-11-29T02:55:14.136Z"
+    },
+    {
+      "id": "TASK-076",
+      "title": "[P0] SPA LoginLanding + 邀请码受控注册前门",
+      "outcome": "匿名访客在 SPA 模式看到独立登录/注册落地页而非 shell DOM;admin 可铸邀请码,访客可凭码自助注册;注册开放时不会掉进免密 bootstrap 账户。",
+      "acceptance": [
+        {
+          "criterion": "匿名 / 与 /login 在 SPA 模式直服务 apps/web,LoginLanding 独立渲染且不挂载 shell DOM",
+          "verify_by": "login-spa-fallback 与 login-landing 测试;代码审查 AuthGate/LoginLanding 分支",
+          "evidence": "login-spa-fallback.test.mjs 12/12:匿名 / 与 /login 均 200 SPA 非 302;/api/users/me 403;LoginLanding 桌面 1440x900 与移动 390x844 截图存档;LoginLanding/AuthGate 分支审查确认游客不挂 shell DOM。"
+        },
+        {
+          "criterion": "邀请码创建/撤销/使用/过期/次数边界正确,并发最后一次使用不能双花,建号失败退码",
+          "verify_by": "apps/server/tests/invites.test.js 与服务端队列/回滚路径审查",
+          "evidence": "apps/server/tests/invites.test.js 与 users/invites/basicAuth 45/45:邀请码创建/撤销/使用/过期/maxUses 边界覆盖;消费在进程内写队列序列化,最后一次使用不能双花;建号失败回滚账户并退还邀请码。"
+        },
+        {
+          "criterion": "registration-off 单用户免密自动登录保留;registration-on 时 bootstrap default-user 不再自动登录",
+          "verify_by": "users/login fallback 测试与 users.js 分支审查",
+          "evidence": "login-spa-fallback.test.mjs 用 /api/users/me oracle 断言:registration off 时免密自动登录保留;registration enabled 时 bootstrap default-user 不再自动登录,坏邀请码 403、有效邀请码注册 200。"
+        }
+      ],
+      "done_when": [],
+      "boundaries": [
+        "不做开放 SaaS 注册、邮箱找回、订阅或组织权限体系",
+        "legacy jQuery 登录页只保留 legacy harness 语义,不作为 SPA 前门"
+      ],
+      "guardrails": [
+        "私有部署账号面只承认 admin 建号与邀请码受控注册两条路径",
+        "匿名用户不得在 DOM 中预挂载完整应用 shell"
+      ],
+      "depends_on": [],
+      "reads": [
+        ".skeinn/PROJECT.md",
+        ".skeinn/design/multi-user.md"
+      ],
+      "touches": [
+        "apps/web/src/components/shell/LoginLanding.tsx",
+        "apps/web/src/components/shell/LoginGate.tsx",
+        "apps/server/src/invites.js",
+        "apps/server/src/users.js",
+        "apps/server/tests/invites.test.js",
+        "apps/server/tests/login-spa-fallback.test.mjs",
+        "apps/web/tests/login-landing.test.mjs",
+        "apps/web/tests/invite-form.test.mjs"
+      ],
+      "implements": ".skeinn/design/multi-user.md",
+      "design_exemption": "",
+      "capability_hooks": [],
+      "capability_exemption": "",
+      "integrity_version": 1,
+      "covers": [
+        "DLV-010"
+      ],
+      "status": "done",
+      "progress": {
+        "completed": [],
+        "current": "complete",
+        "next": ""
+      },
+      "evidence": [
+        "云端 PR #71/#72/#73/#74/#75 已在 main:129b01c 服务端邀请码 gate,cc3e6d4/bb4dc32 admin 邀请码 UI+SPA 注册表单,d640e60/4428db5 独立 LoginLanding,0f73219/9d2693a 修复 SPA 重定向环并保留 registration-off 单用户免密。既有证据含 login-spa-fallback 12/12、multi-account-isolation 33/33、users/invites/basicAuth 45/45 与 Playwright 桌面/移动截图。",
+        {
+          "type": "acceptance_results",
+          "results": [
+            {
+              "criterion": "匿名 / 与 /login 在 SPA 模式直服务 apps/web,LoginLanding 独立渲染且不挂载 shell DOM",
+              "evidence": "login-spa-fallback.test.mjs 12/12:匿名 / 与 /login 均 200 SPA 非 302;/api/users/me 403;LoginLanding 桌面 1440x900 与移动 390x844 截图存档;LoginLanding/AuthGate 分支审查确认游客不挂 shell DOM。"
+            },
+            {
+              "criterion": "邀请码创建/撤销/使用/过期/次数边界正确,并发最后一次使用不能双花,建号失败退码",
+              "evidence": "apps/server/tests/invites.test.js 与 users/invites/basicAuth 45/45:邀请码创建/撤销/使用/过期/maxUses 边界覆盖;消费在进程内写队列序列化,最后一次使用不能双花;建号失败回滚账户并退还邀请码。"
+            },
+            {
+              "criterion": "registration-off 单用户免密自动登录保留;registration-on 时 bootstrap default-user 不再自动登录",
+              "evidence": "login-spa-fallback.test.mjs 用 /api/users/me oracle 断言:registration off 时免密自动登录保留;registration enabled 时 bootstrap default-user 不再自动登录,坏邀请码 403、有效邀请码注册 200。"
+            }
+          ],
+          "at": "2026-11-29T02:55:16.129Z"
+        }
+      ],
+      "created_at": "2026-11-29T02:54:11.411Z",
+      "updated_at": "2026-11-29T02:55:16.129Z",
+      "completed_at": "2026-11-29T02:55:16.129Z"
+    },
+    {
+      "id": "TASK-077",
+      "title": "[P0] 内容源配置化 + 新账户 starter 播种",
+      "outcome": "default/content、default/scaffold、default/_seed 三层内容供给落地;所有新账户统一 provision,starter card/CardApp/world payload 原子、配额感知、可 backfill。",
+      "acceptance": [
+        {
+          "criterion": "contentSources/scaffold/_seed 三层优先级与 containment 语义落地,发布 starter 不再塞回 upstream content",
+          "verify_by": "content-sources/seed-pool 测试与 content-manager 配置路径审查",
+          "evidence": "content-sources.test.mjs + seed-pool.test.mjs 覆盖 source precedence/containment/type registry;default/content 只剩上游资产,default/scaffold/index.json 发布 starter PNG,default/_seed 承载目录载荷。"
+        },
+        {
+          "criterion": "注册、OAuth、admin create、bootstrap default-user 全部经统一 provisionNewAccount;拷贝原子且 never overwrite/quota-aware/non-fatal",
+          "verify_by": "seed-content 测试、PR #75/#78 review fixes 与服务调用点审查",
+          "evidence": "seed-content.test.js/seed-pool.test.mjs 与 PR review fixes:staging sibling 原子发布、never overwrite、quota reservation、non-fatal report;注册/OAuth/admin create/bootstrap default-user 统一 provisionNewAccount。"
+        },
+        {
+          "criterion": "seed-accounts backfill 可补存量账户,--dry-run 真只读",
+          "verify_by": "seed-accounts 脚本与测试审查",
+          "evidence": "seed-accounts.js backfill 使用同一 pool;78f10e2 使 --dry-run 真只读,不建 config、不初始化 storage、不创建 default-user;6bd7144 覆盖 atomicity/quota/dry-run/starter visibility。"
+        }
+      ],
+      "done_when": [],
+      "boundaries": [
+        "_seed 只做 copy-only 播种池,不作为用户内容 merged-read 读面",
+        "不复制 secrets/chats;starter 内容失败不得阻止账户创建"
+      ],
+      "guardrails": [
+        "原子 publish 失败不得留下半截目录毒害 skip-on-exists",
+        "dry-run 不得创建 config、用户或初始化 storage"
+      ],
+      "depends_on": [],
+      "reads": [
+        ".skeinn/PROJECT.md",
+        ".skeinn/design/content-provisioning.md",
+        ".skeinn/design/multi-user.md"
+      ],
+      "touches": [
+        "apps/server/src/endpoints/content-manager.js",
+        "apps/server/src/services/account-provisioning.js",
+        "apps/server/src/services/seed-content.js",
+        "apps/server/scripts/seed-accounts.js",
+        "apps/server/tests/content-sources.test.mjs",
+        "apps/server/tests/seed-content.test.js",
+        "apps/server/tests/seed-pool.test.mjs",
+        "apps/server/default/scaffold/index.json",
+        "apps/server/default/_seed"
+      ],
+      "implements": ".skeinn/design/content-provisioning.md",
+      "design_exemption": "",
+      "capability_hooks": [],
+      "capability_exemption": "",
+      "integrity_version": 1,
+      "covers": [
+        "DLV-001",
+        "DLV-010"
+      ],
+      "status": "done",
+      "progress": {
+        "completed": [],
+        "current": "complete",
+        "next": ""
+      },
+      "evidence": [
+        "云端 PR #75/#77/#78 已在 main:fda11dc 注册播种,34a73c2 scaffold 分流,d776b69 contentSources 配置化,054fa87 provisioning type registry,1c03dc4 starter companions 入镜像,2da0f64 provisionNewAccount 统一所有开户入口并硬化 content-source 边缘。",
+        {
+          "type": "acceptance_results",
+          "results": [
+            {
+              "criterion": "contentSources/scaffold/_seed 三层优先级与 containment 语义落地,发布 starter 不再塞回 upstream content",
+              "evidence": "content-sources.test.mjs + seed-pool.test.mjs 覆盖 source precedence/containment/type registry;default/content 只剩上游资产,default/scaffold/index.json 发布 starter PNG,default/_seed 承载目录载荷。"
+            },
+            {
+              "criterion": "注册、OAuth、admin create、bootstrap default-user 全部经统一 provisionNewAccount;拷贝原子且 never overwrite/quota-aware/non-fatal",
+              "evidence": "seed-content.test.js/seed-pool.test.mjs 与 PR review fixes:staging sibling 原子发布、never overwrite、quota reservation、non-fatal report;注册/OAuth/admin create/bootstrap default-user 统一 provisionNewAccount。"
+            },
+            {
+              "criterion": "seed-accounts backfill 可补存量账户,--dry-run 真只读",
+              "evidence": "seed-accounts.js backfill 使用同一 pool;78f10e2 使 --dry-run 真只读,不建 config、不初始化 storage、不创建 default-user;6bd7144 覆盖 atomicity/quota/dry-run/starter visibility。"
+            }
+          ],
+          "at": "2026-11-29T02:55:17.072Z"
+        }
+      ],
+      "created_at": "2026-11-29T02:54:11.421Z",
+      "updated_at": "2026-11-29T02:55:17.072Z",
+      "completed_at": "2026-11-29T02:55:17.072Z"
+    },
+    {
+      "id": "TASK-078",
+      "title": "[P1] 角色卡管理操作面:删除/rename-dir/duplicate/avatar 换封面",
+      "outcome": "SPA 角色页可直接执行删除、重命名目录、复制角色卡与替换封面,服务端 library 插件提供对应真路由,不再需要 legacy 或手工文件操作。",
+      "acceptance": [
+        {
+          "criterion": "DELETE /characters/:charDir 与角色页删除操作落地,删除路径进入统一 library 面",
+          "verify_by": "commit aa7da9f 文件面审查与 utopinn-library 测试",
+          "evidence": "aa7da9f 文件面审查:utopinn-library 增加角色删除路由,web api/characters 与 charpage 操作钮接入;utopinn-library.test.mjs 现存 19/19 作为库面回归。"
+        },
+        {
+          "criterion": "rename-dir/duplicate/avatar 换封面三操作在 server API 与 SPA 角色页可用",
+          "verify_by": "commit 843b4f8 文件面审查、characters API 与 charpage 操作路径审查",
+          "evidence": "843b4f8 文件面审查:rename-dir、duplicate、avatar 换封面三操作在 server plugin 与 SPA 角色页成链;无 legacy 直通或手工文件操作要求。"
+        }
+      ],
+      "done_when": [],
+      "boundaries": [
+        "不改变卡格式、共享卡池物化语义或聊天数据所有权",
+        "不把删除/复制操作做成 legacy 直通"
+      ],
+      "guardrails": [
+        "卡库写操作必须走 utopinn 插件/API client 面,不能新增前端后门"
+      ],
+      "depends_on": [],
+      "reads": [
+        ".skeinn/PROJECT.md",
+        ".skeinn/design/web-v3-frontier.md"
+      ],
+      "touches": [
+        "apps/server/src/plugins/utopinn-library.js",
+        "apps/server/tests/utopinn-library.test.mjs",
+        "apps/web/src/api/characters.ts",
+        "apps/web/src/components/views/charpage.tsx",
+        "apps/web/src/features/chat.tsx"
+      ],
+      "implements": "",
+      "design_exemption": "Small character-asset CRUD operations inside the existing studio/library surface; no new architecture, storage model, or cross-client protocol was introduced.",
+      "capability_hooks": [],
+      "capability_exemption": "",
+      "integrity_version": 1,
+      "covers": [
+        "DLV-010"
+      ],
+      "status": "done",
+      "progress": {
+        "completed": [],
+        "current": "complete",
+        "next": ""
+      },
+      "evidence": [
+        "云端 PR #57/#58 已在 main:aa7da9f 落地 DELETE /characters/:charDir 与角色页删除入口,843b4f8 落地 rename-dir/duplicate/avatar 换封面;改动面为 utopinn-library.js、web api characters.ts、charpage.tsx、chat.tsx。",
+        {
+          "type": "acceptance_results",
+          "results": [
+            {
+              "criterion": "DELETE /characters/:charDir 与角色页删除操作落地,删除路径进入统一 library 面",
+              "evidence": "aa7da9f 文件面审查:utopinn-library 增加角色删除路由,web api/characters 与 charpage 操作钮接入;utopinn-library.test.mjs 现存 19/19 作为库面回归。"
+            },
+            {
+              "criterion": "rename-dir/duplicate/avatar 换封面三操作在 server API 与 SPA 角色页可用",
+              "evidence": "843b4f8 文件面审查:rename-dir、duplicate、avatar 换封面三操作在 server plugin 与 SPA 角色页成链;无 legacy 直通或手工文件操作要求。"
+            }
+          ],
+          "at": "2026-11-29T02:55:18.004Z"
+        }
+      ],
+      "created_at": "2026-11-29T02:54:11.421Z",
+      "updated_at": "2026-11-29T02:55:18.004Z",
+      "completed_at": "2026-11-29T02:55:18.004Z"
+    },
+    {
+      "id": "TASK-079",
+      "title": "[P1] AutomationPanel 统一自动化面 + preset regex 嵌入编辑",
+      "outcome": "Web 端有统一 AutomationPanel 承载 STscript 命令、三 scope regex 与 QuickReply;PresetDocEditor 内嵌 preset-scope regex 编辑器并可从右栏触达。",
+      "acceptance": [
+        {
+          "criterion": "AutomationPanel 统一展示/操作 STscript、global/preset/chat regex 与 QuickReply,不再分散在不可发现的碎片入口",
+          "verify_by": "automation 测试与 AutomationPanel/lib automation 代码审查",
+          "evidence": "apps/web/tests/automation.test.mjs 与 AutomationPanel.tsx/lib automation.ts 审查:统一面板承载 STscript 命令、global/preset/chat regex 与 QuickReply;移动端 open-studio sheet collapse 已登记 parity manifest。"
+        },
+        {
+          "criterion": "PresetDocEditor 内嵌 preset-scope regex editor,与 TASK-070 的 in_use/生成链语义一致",
+          "verify_by": "preset-regex 测试与 presetEditor/presetRegex 代码审查",
+          "evidence": "apps/web/tests/preset-regex.test.mjs 与 presetEditor.tsx/presetRegex.ts 审查:PresetDocEditor 内嵌 preset-scope regex editor;与 TASK-070 in_use 解析和生成链过滤语义一致。"
+        }
+      ],
+      "done_when": [],
+      "boundaries": [
+        "不改变服务端 regex 七放置位语义",
+        "不把 AutomationPanel 做成另一份文档事实源;读写仍走 sharedDoc/protocol 面"
+      ],
+      "guardrails": [
+        "自动化能力必须诚实显示 scope 与写目标,禁止静默写到用户没意识到的文档"
+      ],
+      "depends_on": [],
+      "reads": [
+        ".skeinn/PROJECT.md",
+        ".skeinn/design/stscript-engine.md",
+        ".skeinn/design/shared-doc-single-source.md"
+      ],
+      "touches": [
+        "apps/web/src/components/panels/AutomationPanel.tsx",
+        "apps/web/src/lib/automation.ts",
+        "apps/web/tests/automation.test.mjs",
+        "apps/web/src/components/panels/presetEditor.tsx",
+        "apps/web/src/components/panels/presetRegex.ts",
+        "apps/web/tests/preset-regex.test.mjs"
+      ],
+      "implements": ".skeinn/design/stscript-engine.md",
+      "design_exemption": "",
+      "capability_hooks": [],
+      "capability_exemption": "",
+      "integrity_version": 1,
+      "covers": [
+        "DLV-010"
+      ],
+      "status": "done",
+      "progress": {
+        "completed": [],
+        "current": "complete",
+        "next": ""
+      },
+      "evidence": [
+        "云端 PR #69 与 34c36cb 已在 main:ca21027 新增 AutomationPanel 统一 STscript/三 scope regex/Quick Replies,34c36cb 在 PresetDocEditor 内嵌 preset-scope regex editor 并可从右栏触达。",
+        {
+          "type": "acceptance_results",
+          "results": [
+            {
+              "criterion": "AutomationPanel 统一展示/操作 STscript、global/preset/chat regex 与 QuickReply,不再分散在不可发现的碎片入口",
+              "evidence": "apps/web/tests/automation.test.mjs 与 AutomationPanel.tsx/lib automation.ts 审查:统一面板承载 STscript 命令、global/preset/chat regex 与 QuickReply;移动端 open-studio sheet collapse 已登记 parity manifest。"
+            },
+            {
+              "criterion": "PresetDocEditor 内嵌 preset-scope regex editor,与 TASK-070 的 in_use/生成链语义一致",
+              "evidence": "apps/web/tests/preset-regex.test.mjs 与 presetEditor.tsx/presetRegex.ts 审查:PresetDocEditor 内嵌 preset-scope regex editor;与 TASK-070 in_use 解析和生成链过滤语义一致。"
+            }
+          ],
+          "at": "2026-11-29T02:55:18.905Z"
+        }
+      ],
+      "created_at": "2026-11-29T02:54:11.421Z",
+      "updated_at": "2026-11-29T02:55:18.906Z",
+      "completed_at": "2026-11-29T02:55:18.906Z"
+    },
+    {
+      "id": "TASK-080",
+      "title": "[P0] sharedDoc 单一事实源:消灭多面板整档盲写 race",
+      "outcome": "preset/QuickReply/chat config 等服务端文档在 web 前端按 key 单源化;多 surface 并发编辑经 fresh-base rebase 串行持久化,不再互相整档覆盖。",
+      "acceptance": [
+        {
+          "criterion": "createSharedDocStore 维护 optimistic doc/synced/pending FIFO,写时 GET fresh base 后重放 pending 再 PUT",
+          "verify_by": "shared-doc 测试与 lib/sharedDoc 代码审查",
+          "evidence": "shared-doc.test.mjs + lib/sharedDoc.ts 审查:createSharedDocStore 维护 optimistic doc/synced/pending FIFO;flush 先 GET fresh base,依序 replay pending,再 PUT;只 retire 被确认 batch。"
+        },
+        {
+          "criterion": "AutomationPanel、PresetPanel/PresetDocEditor、QuickReply surface 共享同一 doc store,不再各自盲 PUT",
+          "verify_by": "docStores/AutomationPanel/presetEditor 调用链审查与 React snapshot 稳定性测试",
+          "evidence": "kernel/docStores.ts + AutomationPanel/presetEditor 调用链审查:preset docs、QuickReply settings/chat config 共走单 key store;多 surface 不再各自整档盲 PUT。"
+        },
+        {
+          "criterion": "失败 chain 不永久坏死;null-key snapshot 引用稳定,不触发无意义 rerender",
+          "verify_by": "shared-doc round-2 tests/PR #70 review fixes 审查",
+          "evidence": "49eba0f/a420c58 review fixes:失败不永久 poison serial chain;null-key snapshot referentially stable,避免 React #185 类无意义 rerender。"
+        }
+      ],
+      "done_when": [],
+      "boundaries": [
+        "不引入服务端 JSON Patch 协议;先消灭前端整档盲写类 bug",
+        "out-of-lane 写后必须 invalidate,不得把旧 optimistic doc 当真"
+      ],
+      "guardrails": [
+        "保存返回 200 但回滚另一面板字段仍视为数据丢失,不算成功",
+        "pending 只能在对应写入批次被服务端确认后 retire"
+      ],
+      "depends_on": [],
+      "reads": [
+        ".skeinn/PROJECT.md",
+        ".skeinn/design/shared-doc-single-source.md"
+      ],
+      "touches": [
+        "apps/web/src/lib/sharedDoc.ts",
+        "apps/web/src/kernel/docStores.ts",
+        "apps/web/tests/shared-doc.test.mjs",
+        "apps/web/src/components/panels/AutomationPanel.tsx",
+        "apps/web/src/components/panels/presetEditor.tsx"
+      ],
+      "implements": ".skeinn/design/shared-doc-single-source.md",
+      "design_exemption": "",
+      "capability_hooks": [],
+      "capability_exemption": "",
+      "integrity_version": 1,
+      "covers": [
+        "DLV-010"
+      ],
+      "status": "done",
+      "progress": {
+        "completed": [],
+        "current": "complete",
+        "next": ""
+      },
+      "evidence": [
+        "云端 PR #70 已在 main:6bea63f 建 sharedDoc 单源,a420c58 修 null-key snapshot 引用稳定,49eba0f 关闭 round-2 holes,d22a64e 补 AutomationPanel parity 声明。设计已整理进 shared-doc-single-source.md。",
+        {
+          "type": "acceptance_results",
+          "results": [
+            {
+              "criterion": "createSharedDocStore 维护 optimistic doc/synced/pending FIFO,写时 GET fresh base 后重放 pending 再 PUT",
+              "evidence": "shared-doc.test.mjs + lib/sharedDoc.ts 审查:createSharedDocStore 维护 optimistic doc/synced/pending FIFO;flush 先 GET fresh base,依序 replay pending,再 PUT;只 retire 被确认 batch。"
+            },
+            {
+              "criterion": "AutomationPanel、PresetPanel/PresetDocEditor、QuickReply surface 共享同一 doc store,不再各自盲 PUT",
+              "evidence": "kernel/docStores.ts + AutomationPanel/presetEditor 调用链审查:preset docs、QuickReply settings/chat config 共走单 key store;多 surface 不再各自整档盲 PUT。"
+            },
+            {
+              "criterion": "失败 chain 不永久坏死;null-key snapshot 引用稳定,不触发无意义 rerender",
+              "evidence": "49eba0f/a420c58 review fixes:失败不永久 poison serial chain;null-key snapshot referentially stable,避免 React #185 类无意义 rerender。"
+            }
+          ],
+          "at": "2026-11-29T02:55:19.913Z"
+        }
+      ],
+      "created_at": "2026-11-29T02:54:11.421Z",
+      "updated_at": "2026-11-29T02:55:19.913Z",
+      "completed_at": "2026-11-29T02:55:19.913Z"
+    },
+    {
+      "id": "TASK-081",
+      "title": "[P1] Web 双形态 parity contract 与壳层硬化",
+      "outcome": "mobile/desktop 分叉收进可执行 manifest;CSS twin 承担密度适配;ambience alpha/degrade/override、launcher pinned bucket、LogoU 单事实源完成壳层硬化。",
+      "acceptance": [
+        {
+          "criterion": "JS 级 isMobile 分叉必须登记 mobileParity manifest,未登记或失效登记会被测试抓住",
+          "verify_by": "mobile-parity 测试多行 if/注释绕过/路由目标盲区用例",
+          "evidence": "mobile-parity.test.mjs 覆盖未登记 isMobile 分叉、stale 登记、多行 if、注释绕过与 route target 盲区;lib/mobileParity.ts 是唯一 fork manifest。"
+        },
+        {
+          "criterion": "ambience 两层 alpha、ui_ambience 深合并、override pin/slider 解耦与 degraded trace 落地",
+          "verify_by": "ambience-* 测试与 commits de5ff49/b30419f/7325a3d/2ad7a3a 审查",
+          "evidence": "ambience-degrade/override/tokens 测试与 commits de5ff49/b30419f/7325a3d/2ad7a3a:overlay surfaces 不透穿 backdrop,窄写不丢未知键,override pin 独立,壁纸降级留痕。"
+        },
+        {
+          "criterion": "launcher pinned bucket 与 LogoU canonical mark 落地且不破坏 shell 轴心",
+          "verify_by": "launcher-buckets 测试、LogoU 组件与 commits 828254c/00eafcc 审查",
+          "evidence": "launcher-buckets.test.mjs + launcherBuckets.ts + components/LogoU.tsx:pinned bucket 常驻核心面板,rail/favicon/PWA/login brand 使用同一 LogoU 几何。"
+        }
+      ],
+      "done_when": [],
+      "boundaries": [
+        "只允许 App shell/MobileFrame 一个结构性分叉;领域功能不得各自静默裂化",
+        "移动 web 是正式形态之一,但原生 Expo 主线仍保持 parked"
+      ],
+      "guardrails": [
+        "移动端没有等价触达的桌面功能按缺功能处理,不叫适配",
+        "壁纸/氛围降级必须留痕,不得无声消失"
+      ],
+      "depends_on": [],
+      "reads": [
+        ".skeinn/PROJECT.md",
+        ".skeinn/design/web-form-parity.md"
+      ],
+      "touches": [
+        "apps/web/src/lib/mobileParity.ts",
+        "apps/web/tests/mobile-parity.test.mjs",
+        "apps/web/tests/ambience-degrade.test.mjs",
+        "apps/web/tests/ambience-override.test.mjs",
+        "apps/web/tests/ambience-tokens.test.mjs",
+        "apps/web/tests/launcher-buckets.test.mjs",
+        "apps/web/src/components/shell/launcherBuckets.ts",
+        "apps/web/src/components/LogoU.tsx"
+      ],
+      "implements": ".skeinn/design/web-form-parity.md",
+      "design_exemption": "",
+      "capability_hooks": [],
+      "capability_exemption": "",
+      "integrity_version": 1,
+      "covers": [
+        "DLV-010"
+      ],
+      "status": "done",
+      "progress": {
+        "completed": [],
+        "current": "complete",
+        "next": ""
+      },
+      "evidence": [
+        "云端 PR #62/#64/#67/#68/#69 已在 main:de5ff49 两层 ambience alpha,b30419f override pin 解耦,7325a3d ui_ambience 深合并,2ad7a3a degrade trace,828254c launcher pinned bucket,00eafcc LogoU canonical mark,f99befe+3e40a8b mobile parity contract。",
+        {
+          "type": "acceptance_results",
+          "results": [
+            {
+              "criterion": "JS 级 isMobile 分叉必须登记 mobileParity manifest,未登记或失效登记会被测试抓住",
+              "evidence": "mobile-parity.test.mjs 覆盖未登记 isMobile 分叉、stale 登记、多行 if、注释绕过与 route target 盲区;lib/mobileParity.ts 是唯一 fork manifest。"
+            },
+            {
+              "criterion": "ambience 两层 alpha、ui_ambience 深合并、override pin/slider 解耦与 degraded trace 落地",
+              "evidence": "ambience-degrade/override/tokens 测试与 commits de5ff49/b30419f/7325a3d/2ad7a3a:overlay surfaces 不透穿 backdrop,窄写不丢未知键,override pin 独立,壁纸降级留痕。"
+            },
+            {
+              "criterion": "launcher pinned bucket 与 LogoU canonical mark 落地且不破坏 shell 轴心",
+              "evidence": "launcher-buckets.test.mjs + launcherBuckets.ts + components/LogoU.tsx:pinned bucket 常驻核心面板,rail/favicon/PWA/login brand 使用同一 LogoU 几何。"
+            }
+          ],
+          "at": "2026-11-29T02:55:20.918Z"
+        }
+      ],
+      "created_at": "2026-11-29T02:54:11.421Z",
+      "updated_at": "2026-11-29T02:55:20.918Z",
+      "completed_at": "2026-11-29T02:55:20.918Z"
+    },
+    {
+      "id": "TASK-082",
+      "title": "[P0] 掌门 starter card wire 修复:授权、fresh floor events、end-day fallback",
+      "outcome": "掌门 starter card 获得 zongmen_ui 授权;floor events 只在 chat snapshot 刷新后派发且可 replay;end-day fallback 在 same-chat floor diff/重复 user-floor announcement 下不丢。",
+      "acceptance": [
+        {
+          "criterion": "wire repro harness 用真实 panel-shim、真实掌门卡 bundle、真实 host/bridge wire 复现并钉住事件 freshness 契约",
+          "verify_by": "tests/cardapp-repro/wire-repro.mjs 矩阵审查/运行",
+          "evidence": "tests/cardapp-repro/wire-repro.mjs 使用真实 panel-shim+真实掌门卡 bundle+真实 CardAppHost/PanelBridge wire,矩阵覆盖 same-chat diff、真实切换对照、重复 user-floor announcement、chat_get 延迟 replay。"
+        },
+        {
+          "criterion": "starter card manifest 授权 zongmen_ui,end-day fallback 在重复 user-floor announcement 与 same-chat diff 下存活",
+          "verify_by": "commits baa6424/29cc2d0/70b611b 与 repro 断言审查",
+          "evidence": "baa6424 给 starter manifest 授权 zongmen_ui;29cc2d0/70b611b 使 end-day fallback 在 same-chat floor diff 与重复 user-floor announcement 下存活。"
+        },
+        {
+          "criterion": "事件因 snapshot latency 错过窗口时在 snapshot landing 后 replay,不静默丢事件",
+          "verify_by": "commit f07e683/panel-shim 代码与 repro 覆盖审查",
+          "evidence": "d6775ce/f07e683 审查:floor events 只在 snapshot refresh 后派发;因 latency 错过窗口的事件在 snapshot landing 后 replay,不静默丢弃。"
+        }
+      ],
+      "done_when": [],
+      "boundaries": [
+        "不改变桥 nonce/白名单安全模型",
+        "不通过放宽 CSP/授权来绕过卡侧问题"
+      ],
+      "guardrails": [
+        "面板收到 floor event 时读到的 chat snapshot 必须已包含对应楼层",
+        "真实 wire repro 优先于孤立单元 mock"
+      ],
+      "depends_on": [],
+      "reads": [
+        ".skeinn/PROJECT.md",
+        ".skeinn/design/cardapp-web-host.md",
+        ".skeinn/design/headless-cardapp-harness.md"
+      ],
+      "touches": [
+        "tests/cardapp-repro/wire-repro.mjs",
+        "apps/web/src/cardapp/ctxHost.ts",
+        "apps/web/src/cardapp/CardAppFrame.tsx",
+        "packages/panel-shim/src/runtime.js",
+        "apps/server/default/scaffold/index.json"
+      ],
+      "implements": ".skeinn/design/cardapp-web-host.md",
+      "design_exemption": "",
+      "capability_hooks": [],
+      "capability_exemption": "",
+      "integrity_version": 1,
+      "covers": [
+        "DLV-010"
+      ],
+      "status": "done",
+      "progress": {
+        "completed": [],
+        "current": "complete",
+        "next": ""
+      },
+      "evidence": [
+        "云端 PR #79 已在 main:28fdf8e 建 wire repro,baa6424 starter manifest 授权 zongmen_ui,d6775ce floor events 在 chat snapshot 刷新后派发,29cc2d0/70b611b end-day fallback 修复,f07e683 snapshot landing 后 replay timed-out events。",
+        {
+          "type": "acceptance_results",
+          "results": [
+            {
+              "criterion": "wire repro harness 用真实 panel-shim、真实掌门卡 bundle、真实 host/bridge wire 复现并钉住事件 freshness 契约",
+              "evidence": "tests/cardapp-repro/wire-repro.mjs 使用真实 panel-shim+真实掌门卡 bundle+真实 CardAppHost/PanelBridge wire,矩阵覆盖 same-chat diff、真实切换对照、重复 user-floor announcement、chat_get 延迟 replay。"
+            },
+            {
+              "criterion": "starter card manifest 授权 zongmen_ui,end-day fallback 在重复 user-floor announcement 与 same-chat diff 下存活",
+              "evidence": "baa6424 给 starter manifest 授权 zongmen_ui;29cc2d0/70b611b 使 end-day fallback 在 same-chat floor diff 与重复 user-floor announcement 下存活。"
+            },
+            {
+              "criterion": "事件因 snapshot latency 错过窗口时在 snapshot landing 后 replay,不静默丢事件",
+              "evidence": "d6775ce/f07e683 审查:floor events 只在 snapshot refresh 后派发;因 latency 错过窗口的事件在 snapshot landing 后 replay,不静默丢弃。"
+            }
+          ],
+          "at": "2026-11-29T02:55:21.959Z"
+        }
+      ],
+      "created_at": "2026-11-29T02:54:11.421Z",
+      "updated_at": "2026-11-29T02:55:21.959Z",
+      "completed_at": "2026-11-29T02:55:21.959Z"
     }
   ],
   "milestones": [

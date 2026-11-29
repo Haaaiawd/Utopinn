@@ -1,9 +1,9 @@
 # 多用户(私有部署):现状证据 + 差距 + 推荐方案
 
 - Kind: design / system
-- Status: implemented(2026-11-23,TASK-073 实测收口;G3/G4/G6 为已知部署注意项)
+- Status: implemented(2026-11-28 更新:TASK-073 隔离收口 + PR #71~#75 邀请码注册/登录落地页/新账户播种已落地;G3/G6 为已知部署注意项)
 - 缘起:宿主想把服务开给同学用(LAN/私网部署,非公网 SaaS)。需要多账户 + 数据隔离。
-- 结论先行:**服务端多用户栈已完整继承 Luker/ST,不需要造。要补的是薄客户端登录动词、SPA 登录页、以及「开关怎么翻」的操作路径。**(全部已补;端到端隔离由 `apps/server/tests/multi-account-isolation.test.mjs` 12 项子测试钉死。)
+- 结论先行:**服务端多用户栈已完整继承 Luker/ST,不需要重造。薄客户端登录动词、SPA 第一方登录面、邀请码自助注册与新账户 starter 播种都已补齐。**端到端隔离由 `apps/server/tests/multi-account-isolation.test.mjs` 钉死;注册仍不是开放 SaaS 账号系统,而是私有实例的可控开户面。
 
 ## 1. 现状证据(文件:行)
 
@@ -86,9 +86,9 @@ Web SPA 已接:`apps/web/src/api/admin.ts`(285-373 全动词)+ `account.ts`(getM
 | # | 缺口 | 影响 | 证据 |
 |---|---|---|---|
 | G1 | ~~**薄客户端无 login 动词**~~ **已补(TASK-071)**:api-client 长出 `account` 域 + 真 cookie 罐;mobile session.ts login/logout/me + SecureStore jar;CLI `login/logout/whoami` + 0600 session 档 | 剩余:mobile 登录屏 UI(api 层已通) | `packages/api-client/src/account.ts`;`apps/mobile/src/api/session.ts:260-311`;`apps/cli/utopinn-cli.mjs:1205-1287` |
-| G2 | ~~**SPA 无登录页**~~ **已补(TASK-073)**:在途会话失效(auth-expired 广播)→ 第一方 `LoginGate` 全屏面 POST /api/users/login,成功整页重载;前门未登录 `GET /` 仍由服务端 302 去 legacy /login(恒可服务) | 收口 | `apps/web/src/components/shell/LoginGate.tsx`;`api/account.ts:loginAccount`;`App.tsx` 接线 |
+| G2 | ~~**SPA 无登录页**~~ **已补并升级(PR #73/#74)**:匿名 `/` 与 `/login` 在 SPA 模式直接服务 `apps/web`;`AuthGate` 不挂载 shell,改渲染独立 `LoginLanding`(品牌列+表单列,移动键盘可达);在途会话失效仍由 `LoginGate` 接管。legacy 模式保留独立 `/login` 页 | 收口 | `apps/web/src/components/shell/LoginLanding.tsx`;`LoginGate.tsx`;`server-main.js` SPA 分支 |
 | G3 | **default-user 仍是 admin 且无密码**;listen+accounts 首次启动会自动铸随机密码打 stderr(安全闸已有),但宿主体验是"密码在日志里" | 首次开放部署的操作摩擦 | `users.js:200-263` |
-| G4 | **新 handle 从空目录开始**:朋友的账户看不到宿主的卡/书/预设 | 体验缺口(不是 bug):要么接受(各自导入卡),要么做"播种" | `users-admin.js:924-928` 只播 SETTINGS |
+| G4 | ~~**新 handle 从空目录开始**~~ **已补(PR #75/#78)**:所有新账户统一经 `provisionNewAccount`——先 scaffold/content 单文件,再 `<dataRoot>/_seed` 目录载荷;starter card、CardApp tree、世界书可随注册落账号,失败不阻断开户且可 backfill | 收口 | `services/account-provisioning.js`;`services/seed-content.js`;`scripts/seed-accounts.js` |
 | G5 | 账户开关是**模块加载期常量**,config/save 热更后必须重启进程 | admin UI 改 enableUserAccounts 需重启 | `users.js:31`;users-admin.js:500-504 已标 restartRecommended |
 | G6 | HTTP 明文:LAN 可接受,公网/校园网必须 TLS 或隧道 | secret/密码/聊天内容过路明文 | `ssl.enabled:false` 默认;`default/config.yaml:91-100` |
 
@@ -109,17 +109,20 @@ ssl: 或交给 frp/cloudflared/Caddy 终结
 ```
 改 config 需重启(G5)。admin UI `/api/users/config/save` 有安全闸,不会写出自杀配置。
 
-### 3.2 开户流程(私有部署,不要自助注册)
+### 3.2 开户流程(私有部署:admin 建号或邀请码自助注册)
 
-- `accountRegistration.enabled` 保持 **false**;宿主在管理视图 `/api/users/create` 逐人建号(handle+显示名+初始密码),可选 `set-quota`。
-- `default-user`:开 accounts 后仍是首个 admin + 兜底(不可删,users-admin.js:948-950)。**建议宿主给它设密码**(`/api/users/change-password`,或接受首次 listen 启动自动铸密码打 stderr 的路径——能用但糙)。
-- 朋友登录:浏览器 → `http://host:port/` → 自动 302 /login(旧 jQuery 页,功能完整)→ handle+密码 → 回 `/` 进 SPA。**短期零开发可用。**
+**默认仍不开放注册。**两条合规路径:
+
+1. **admin 建号**:`accountRegistration.enabled=false` 时,宿主在管理视图 `/api/users/create` 逐人建号(handle+显示名+初始密码),可选 `set-quota`。
+2. **邀请码自助注册**:确实要让朋友自己开户时,打开 `accountRegistration.enabled`,并建议同时打开 `requireInviteCode`。admin 在管理面铸码(`/api/users/invites/create`,可设 maxUses/expiresAt/note)、撤销(`/invites/revoke`)、查看使用轨迹(`/invites/list`);访客在 SPA 注册表单提交 handle/显示名/密码/邀请码。邀请码消费在进程内写队列里序列化,最后一次使用不能双花;建号失败会回滚账户并退还邀请码, cheap validation 失败不消耗次数。
+
+- `default-user`:开 accounts 后仍是首个 admin + 兜底(不可删)。**建议宿主给它设密码**;首次 listen 自动铸密码打 stderr 只是兜底,不是好体验。
+- 朋友登录:浏览器 → `http://host:port/` 或 `/login` → SPA `LoginLanding` → handle+密码 → 进 shell。SPA 模式不再把访客弹到 legacy jQuery 登录页;legacy 模式才保留旧页。
+- 注册开放时,单密码 bootstrap default-user 不再被 `singleUserLogin` 自动登录——否则所有访客都会直接掉进宿主账户。registration-off 的单人免密自动登录保留。
 
 ### 3.3 客户端补齐(按优先级)——TASK-071 落地状态
 
-> **已落地(TASK-071,2026-11-22)**:1-3 完成并实弹验证(:18998 隔离实例,
-> 双 handle 隔离 + perm-403 保活全过);4 走「legacy /login 兜底 + SPA
-> auth-expired 条诚实引导」短路版,第一方登录页仍为后续任务。
+> **已落地(TASK-071,2026-11-22;SPA 面 2026-11-27 再升级)**:1-4 完成。api-client/mobile/CLI 登录链实弹验证(:18998 隔离实例,双 handle 隔离 + perm-403 保活全过);Web SPA 先有 `LoginGate`,后由 PR #73/#74 升级为匿名整页 `LoginLanding`。
 > 实现时纠出的隐藏坑:**`/csrf-token` 必须带当前 cookie 去取**(cookie-session
 > 把 csrfToken 存 session 内,不带 cookie 就换了匿名 session——perm-403 的
 > autoReauth 会把登录态登出)。三家客户端(api-client/mobile/CLI)已同款修法。
@@ -135,18 +138,16 @@ ssl: 或交给 frp/cloudflared/Caddy 终结
    要点:login 是 CSRF 保护的 POST —— `fetchCsrfToken` 必须先跑(index.ts:140-152 已有);login 成功后**同一 cookie jar 直接可用**,无需额外动作。403 时 autoReauth 重试逻辑已就位。
 2. **mobile**:session.ts 已有 jar + CSRF 轮换;补 login 屏(server URL 已有 SecureStore 持久化,加 handle+password 字段;cookie 也落 SecureStore 免重登)。403→重登录。
 3. **CLI**:`utopinn-cli.mjs` 同款握手,加 `--login/--handle/--password` 或交互式 login 子命令。
-4. **Web SPA**(中期):`/login` 路由做第一方登录页(POST /api/users/login + 错误态);短期接受 legacy login.html 即可,不阻塞。**→ TASK-073 已落地**:`LoginGate` 蒙层组件(auth-expired → handle+password → login → 整页重载),i18n zh/en;前门 302 仍走 legacy。
+4. **Web SPA**:**已完成**。`/login` 与匿名 `/` 在 SPA 模式都服务 `apps/web`;`AuthGate` 对游客只渲染 `LoginLanding`,不挂 shell DOM。登录/注册都走 `/api/users/*` 真接口,错误码本地化;`auth-expired` 仍由 `LoginGate` 接管。
 
-### 3.4 数据播种(可选,建议做轻量版)
+### 3.4 数据播种(已实现,语义见 content-provisioning.md)
 
-新账户空库体验冷。推荐 admin 动词而非"共享库"概念:
+新账户不再从空目录开始。统一入口是 `provisionNewAccount(directories)`:
 
-```
-POST /api/users/seed {handle, fromHandle, sections:['characters','worlds','presets']}
-```
-- 只复制内容资产(characters/worlds/各 presets 目录),**不复制 secrets/chats/settings**(聊天与密钥是私域)。
-- 注意 storage engine≠fs 时, chats/settings 等在 DB 里,种子只拷 fs 目录也够(种子本就不该带 chats)。
-- 不做也行:朋友各自导入卡更符合"各自的小酒馆"语义。
+1. `checkForNewContent` 播 scaffold/content index 声明的单文件(当前 starter card PNG);
+2. `seedUserDirectories` 播 `<dataRoot>/_seed` 目录载荷(当前 CardApp tree 与世界书)。
+
+语义:copy-only、never overwrite、atomic publish、quota-aware、non-fatal。**不复制 secrets/chats**;settings 只走 content/scaffold 的正常设置播种。存量账户补播用 `scripts/seed-accounts.js`,先 `--dry-run` 再实跑。详细红线与操作口径见 `.skeinn/design/content-provisioning.md`。
 
 ### 3.5 安全边界提醒
 

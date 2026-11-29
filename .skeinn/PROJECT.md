@@ -2,15 +2,17 @@
 
 ## Intended result
 
-**V2(2026-11-20 方向再拍板)= apps/web 新 SPA 即正式前端 + Cordis 插件后端 + CLI 参考客户端。** 11 个 `utopinn-*` 插件管全部服务端域(`profile.yaml` 声明式装载,84 路由),前端 cordis 语义微内核(贡献点:`nav.rail`/`view`/`sidebar.tree`/`stage.form`/`panel.type`/`renderer`/`ctbar.chat`/`locale`)按规范稿高保真还原并经 `/api/utopinn/ui/contrib` 水合对账,CLI 覆盖 83 具名路由(词表派生+加载期对账)。服务端大脑唯一组装路径(`/api/utopinn/generate`),浏览器零组装。
+**V2(2026-11-20 方向再拍板;2026-11-28 云端 PR #79 后)= apps/web 新 SPA 即正式前端 + Cordis 插件后端 + CLI 参考客户端。** 11 个 `utopinn-*` 插件管全部服务端域(`profile.yaml` 声明式装载),前端 cordis 语义微内核按贡献点运行并经 `/api/utopinn/ui/contrib` 水合对账,CLI 覆盖具名路由。服务端大脑唯一组装路径(`/api/utopinn/generate`),浏览器零组装。
 
-**当前里程碑(post-TASK-053)**:基础真玩通链路(TASK-045~048)、TH 完整事件/写面/消息内嵌 iframe 宿主(TASK-049)与前端占位净身收口(TASK-053)已交付。当前活跃前沿聚焦两条线:
-1. **真实复杂卡生态 P0/P1 收口(TASK-054~057)**:修复来自实卡压测的 GitHub issues(GH#15 settle `_.set` 自动建路径+`stat_data.` 前缀剥除领衔,GH#14/16 无分号/catgodml 解析复核、内嵌世界书无 `extensions.world` 静默丢弃兜底、CLI `cardapp op click` 60ms 切断异步生成+事件总线 GH#15b、TH 辅助生成过滤与 schema 校验、CLI 坐标与自检透明)。
-2. **V2 结构演进余量**:legacy 产品面摘净(TASK-058;TASK-035 已 block 待 golden oracle 拍板)、非 openai 派发补齐(TASK-037)、novel 章目录与 theater 资产/sidecar 余量(TASK-044)、剧场模式 V2.1 单立绘旗舰打磨与配套卡(TASK-050)。
+**当前里程碑(post-PR #79 / 2026-11-28)**:除了早期真玩通链路与 CardApp/TH 宿主,云端最新已落地四块新事实:
+1. **受控开户与正式登录前门**:SPA 匿名 `/`/`/login` 直渲染独立 `LoginLanding`(不挂 shell DOM);admin 邀请码管理 + 访客邀请码注册;注册开放时不再把游客自动登入免密 bootstrap 账号。
+2. **新账户 starter 供给**:`default/scaffold` 管发布单文件,`default/_seed` 管目录载荷;注册/OAuth/admin/create/bootstrap 统一 `provisionNewAccount`,原子拷贝+配额闸+non-fatal;`contentSources` 可配置内容包来源。
+3. **Web 自动化与文档一致性**:AutomationPanel 统一 STscript/三域 regex/QuickReply;`sharedDoc` 单一事实源消灭多面板整档盲写 race;预设编辑器内嵌 preset-scope regex。
+4. **双形态与掌门卡线协议硬化**:mobile/desktop parity fork manifest 可执行化;ambience 两层 alpha/degraded trace/launcher pinned;掌门卡 starter 获得 `zongmen_ui` 权限,floor events 在 chat snapshot 刷新后派发并可 replay。
 
-**角色分工**:`apps/web` = 正式全功能管理端+游玩端(React 19+Vite+Tailwind 4,由 `:8000` 直供);`apps/cli` = agent-first 参考客户端与 headless CardApp 验收宿主;`apps/mobile` = 冻结/parked 参照态(Expo 骨架不演进主线,D-020 改判 IReader,未来移动端按 `distribution-forms` 红线走纯空客户端);`apps/server/public` 旧 jQuery UI = 兼容 harness(`LUKER_SERVE_LEGACY=1` 门控,默认不挂载,仅 e2e/golden 用)。
+**角色分工**:`apps/web` = 正式全功能管理端+游玩端(React 19+Vite+Tailwind 4,由 `:8000` 直供,同时是移动浏览器主形态);`apps/cli` = agent-first 参考客户端与 headless CardApp 验收宿主;`apps/mobile` = 冻结/parked 参照态(Expo 骨架不演进主线,D-020 改判 IReader,未来移动端按 `distribution-forms` 红线走纯空客户端);`apps/server/public` 旧 jQuery UI = 兼容 harness(`LUKER_SERVE_LEGACY=1` 门控,默认不挂载,仅 e2e/golden 用)。
 
-**搁置(非删除)**:移动端主线(TASK-028 停泊)、旧 V1 桌面 RP 形态 P0(TASK-026 停泊)、桌面/移动安装包分发工程(挂起,红线已立档)、群聊/频道(§C C9 砍)、附件(§C C8 砍)。
+**搁置(非删除)**:移动端原生主线(TASK-028 停泊)、旧 V1 桌面 RP 形态 P0(TASK-026 停泊)、桌面/移动安装包分发工程(挂起,红线已立档)、频道化群聊(§C C9 砍;普通多人 group RP 不在此禁令)、附件(§C C8 砍)。
 
 ## People and operating reality
 
@@ -28,7 +30,7 @@
 - 第三方前端扩展不兼容——已接受;旧 ST 服务端插件走兼容装载器/adapter
 - 卡片 HTML/JS 不可信——必须独立 iframe/WebView 沙箱 + nonce 白名单桥 + CSP;禁止并入 TavernHelper(PolyForm NC) 源码
 - 分发形态红线(`distribution-forms` 编译入 `v2-stack-decisions.md` 与 `admin-surface.md`):移动端=纯空客户端(禁 `nodejs-mobile`,Termux 作极客兜底);桌面端=Supervisor+独立 `dataRoot`(禁将 `.node` 与 `data/` 打入单文件 VFS);公网空客户端=TLS+强认证闸门硬前置(含 `/characters/*` 静态资产鉴权)
-- 个人云为主,不造注册/账号系统,ST 式多 handle 隔离沿用不深化;online-first,客户端缓存只读
+- 个人云为主,不造 SaaS 注册/账号系统;ST 式多 handle 隔离沿用,开户只限 admin 建号与邀请码受控注册;online-first,客户端缓存只读
 - i18n=中英双字典起步(feature 级 `ctx.locale` 命名空间);字阶地板 11px,在线态严禁混入未标记 mock
 - V2 边界:旧 jQuery UI 仅兼容 harness(`LUKER_SERVE_LEGACY=1`),不再演进;`apps/web` SPA 是唯一演进前端;移动端 Expo 骨架已冻结(D-020)
 
@@ -49,6 +51,11 @@
 - `design/headless-cardapp-harness.md`(architecture)— CLI/Node CardApp 宿主:nonce 白名单桥协议参照实现(TASK-042 已验收)
 - `design/legacy-convergence.md`(analysis)— legacy `/api/*` 双面实测清点、47 文件 compat 标注、12 项补缺与 P2 删减记录(TASK-035 活档)
 - `design/web-v3-frontier.md`(experience, frozen)— 前端真接线收口:占位三桶核销边界/v3 壳层悬案基线/剧场 wire 已落与剩余配套卡边界(TASK-053)
+- `design/content-provisioning.md`(system/operations)— `default/content`/`scaffold`/`_seed` 三层内容供给、新账户统一播种、原子拷贝+配额闸+backfill 口径(2026-11-28 新增)
+- `design/shared-doc-single-source.md`(system/contract)— `createSharedDocStore` fresh-base rebase:preset/QR 等服务端文档多 surface 不再整档盲写互踩(2026-11-28 新增)
+- `design/web-form-parity.md`(experience/system)— mobile/desktop parity fork manifest、壳层单分叉纪律、ambience/launcher/login shell 硬化口径(2026-11-28 新增)
+- `design/multi-user.md`(design/system)— 私有部署多用户:handle 隔离、SPA `LoginLanding`、admin/邀请码开户与新账户播种(2026-11-28 更新)
+- `design/cloud-workspace.md`(operations/verification)— 云端工作区迁移运行真相:Node>=24/pnpm/protocol build/dataRoot 磁盘纪律/账户注册配置/最小验收清单(2026-11-28 新增)
 
 ### partially-stale
 
@@ -110,11 +117,11 @@
 
 ## Work map
 
-见 `.skeinn/tasks.json`:共 57 个任务(46 done, 3 blocked, 8 open;含 `TASK-049` 与 `TASK-053` 已结清)。
-- **停泊阻塞(3)**:`TASK-026`(旧桌面 RP 形态 P0)、`TASK-028`(移动端 IReader 地基)——方向收缩停泊;`TASK-035`(legacy 端点收敛)——harness 耦合段,等 golden oracle 替代方案拍板(`/preview` 自证不可行),可执行小块已拆 TASK-058。
-- **既有活跃前沿(3)**:`TASK-037`(textgen/kobold/novel 派发接入,C9 群聊已砍)、`TASK-044`(novel 章目录 sidecar/聚合/range regen + theater assets/sidecar 余量)、`TASK-050`(剧场模式旗舰打磨 + V2.1 单立绘配套卡)。
-- **GitHub issue 生态收口(4)**:`TASK-054`(P0 GH#15 settle `_.set` 自动建路径+`stat_data.` 前缀剥除、GH#14 复核、GH#2/#3 变量宏/regex 余量)、`TASK-055`(P0/P1 CardApp 无头点击等待+事件面+TH 辅助生成过滤/schema 校验,GH#13/#9/#4/GH#15b)、`TASK-056`(P0/P1 内嵌世界书兜底+overwrite 联动,GH#10/#7)、`TASK-057`(P1/P2 CLI 坐标透明/workspace 自检/诊断口径,GH#11/#5/#6/#8)。
-- **收口小件(1)**:`TASK-058`(named-doc 读面 + jobs active 过滤 + SPA/CLI 摘 legacy 调用,TASK-035 拆出)。
+见 `.skeinn/tasks.json`:共 81 个任务(75 done, 2 open, 3 blocked, 1 active)。`TASK-063/067/069/070` 已完成历史收口;云端 PR #62~#79 新增 lane 已补账为 `TASK-076`~`TASK-082` 并全部结清。
+- **当前 active(1)**:`TASK-066` — 预设全 apiId 编辑面 + prompt manager + instruct/context/sysprompt 编辑器。云端已有 preset regex 嵌入编辑与 presetEditor 大部分基础,继续前先重估剩余边界,避免重复劳动。
+- **open(2)**:`TASK-050` 剧场模式旗舰打磨 + 首张 V2.1 单立绘配套卡;`TASK-062` 群聊端到端 UI(服务端 orchestration 已备,SPA 建群/成员/编排面仍需浏览器实弹收口)。
+- **blocked(3)**:`TASK-028` 移动端 IReader 地基(移动端整体 parked,等方向重开);`TASK-035` legacy 端点收敛(等 golden oracle 替代方案拍板);`TASK-065` 分支/书签做或不做(方向选择不在 agent 权限内)。
+- **最近补账结清(7)**:`TASK-076` LoginLanding/邀请码注册;`TASK-077` 内容源/新账户播种;`TASK-078` 角色卡管理操作;`TASK-079` AutomationPanel/preset regex 嵌入;`TASK-080` sharedDoc 单源;`TASK-081` 双形态 parity/壳层硬化;`TASK-082` 掌门 starter card wire 修复。
 
 ## Decision history
 
