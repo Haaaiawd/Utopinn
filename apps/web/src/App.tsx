@@ -368,6 +368,19 @@ function Shell() {
     wbLayoutRef.current = { openTabs, activeTab, floatOrder, floatRects, expanded: wbExpand };
     const chatRef = useRef(chat);
     chatRef.current = chat;
+    /* Live-vs-stored race guard: wbKey transitions caused by data resolution
+       (mock chats → null → real chats on first load, sidebar refetches) share
+       this hydration path with intentional chat switches. wbDirtyRef is set by
+       every user mutation of a persisted layout field; wbSwitchVerRef is bumped
+       only by intentional switches (selectChat/new-chat/delete fallback). An
+       auto transition landing on dirty live state must keep it — otherwise the
+       stored layout clobbers work done before the fetch resolved (e.g. a float
+       raised ahead of the chats list lands back in the just-closed sheet). */
+    const wbDirtyRef = useRef(false);
+    const wbSwitchVerRef = useRef(0);
+    const wbAppliedSwitchVerRef = useRef(0);
+    const markWbDirty = useCallback(() => { wbDirtyRef.current = true; }, []);
+    const markWbSwitch = useCallback(() => { wbSwitchVerRef.current += 1; }, []);
 
     useEffect(() => {
         const prevKey = wbKeyRef.current;
@@ -378,6 +391,10 @@ function Shell() {
             if (prevKey) saveWbLayout(prevKey, wbLayoutRef.current);
             wbKeyRef.current = wbKey;
         }
+        const userSwitch = wbSwitchVerRef.current !== wbAppliedSwitchVerRef.current;
+        if (!first && !userSwitch && wbDirtyRef.current) return;
+        wbAppliedSwitchVerRef.current = wbSwitchVerRef.current;
+        wbDirtyRef.current = false;
         const stored = wbKey ? loadWbLayout(wbKey) : null;
         const next: WbLayout = stored ?? (() => {
             const tabs = [...(chatRef.current?.defaultTabs ?? [])];
@@ -386,8 +403,11 @@ function Shell() {
         setOpenTabs(next.openTabs);
         setActiveTab(next.activeTab);
         setFloatOrder(next.floatOrder);
+        /* Re-clamp archived rects through the live form factor (mobile band
+           rules, not the desktop viewport clamp — otherwise a 390-float's
+           260w inflates to the 320 desktop floor on every reload). */
         const rects = Object.fromEntries(
-            Object.entries(next.floatRects).map(([k, v]) => [k, clampFloatRect(v, window.innerWidth, window.innerHeight)]),
+            Object.entries(next.floatRects).map(([k, v]) => [k, clampForVp(v)]),
         ) as Record<PanelType, FloatRect>;
         /* Seed rects for live floats missing memory (malformed-archive
            guard); on mobile the seed lands in the top-right band. */
@@ -899,10 +919,10 @@ function Shell() {
         const name = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()} @${pad(now.getHours())}h ${pad(now.getMinutes())}m ${pad(now.getSeconds())}s`;
         void createChat(targetDir, name)
             .then(() => refreshChats())
-            .then(() => setActiveChat(`${targetDir}/${name}`))
+            .then(() => { markWbSwitch(); setActiveChat(`${targetDir}/${name}`); })
             .then(() => setView('chat'))
             .catch((e) => showHint(t('chat.send.failed') + ': ' + (e instanceof Error ? e.message : e)));
-    }, [refreshChats, showHint, t]);
+    }, [refreshChats, showHint, t, markWbSwitch]);
 
     const onNewChat = useCallback((charDir?: string) => {
         if (serverStatus !== 'online') { setView('chat'); showHint(t('status.stub')); return; }
@@ -957,11 +977,12 @@ function Shell() {
         void del
             .then(() => refreshChats())
             .then(() => setChats((prev) => prev.filter((x) => x.id !== c.id)))
-            .then(() => { if (activeChat === c.id) setActiveChat(fallback); })
+            .then(() => { if (activeChat === c.id) { markWbSwitch(); setActiveChat(fallback); } })
             .catch((e) => showHint(t('chat.delete.failed') + ': ' + (e instanceof Error ? e.message : e)));
     }, [serverStatus, chats, activeChat, refreshChats, showHint, t]);
 
     const openPanel = useCallback((type: PanelType, params?: unknown) => {
+        markWbDirty();
         if (params !== undefined) {
             setPanelParamsMap((prev) => ({ ...prev, [type]: params }));
         }
@@ -986,7 +1007,7 @@ function Shell() {
             }
         }
         setLauncherSearch('');
-    }, [isMobile, floatOrder]);
+    }, [isMobile, floatOrder, markWbDirty]);
 
     const openSettings = useCallback((tab?: string) => {
         if (tab) setSettingsTab(tab);
@@ -1026,6 +1047,7 @@ function Shell() {
            charDir 记「最近看过的角色页」,selectChat 不清 —— 回看回同一页。 */
         openChar: (d: string) => { setCharDir(d); gotoView('char'); },
         selectChat: (id) => {
+            markWbSwitch();
             setActiveChat(id);
             setView('chat');
             if (window.innerWidth <= 920) setSidebarOpen(false);
@@ -1048,13 +1070,15 @@ function Shell() {
         toggleWorkbench: () => setWorkbenchOpen((v) => !v),
         openTabs, activeTab,
         selectTab: (id) => {
+            markWbDirty();
             setActiveTab(id);
             /* 移动端:选 cardapp 桶 tab 顺带升 full —— 与 openPanel 同规则
                (嵌卡 half 净高摆不平);其它页不动 snap,别把拖好的位置顶飞。 */
             if (isMobile && registry.find('panel.type', (c) => c.type === id)?.category === 'cardapp') setSheetSnap('full');
         },
-        openNewTab: () => { setActiveTab('newtab'); setWorkbenchOpen(true); },
+        openNewTab: () => { markWbDirty(); setActiveTab('newtab'); setWorkbenchOpen(true); },
         closeTab: (id) => {
+            markWbDirty();
             if (id === 'newtab') { setActiveTab((a) => (a === 'newtab' ? (openTabs[openTabs.length - 1] ?? '') : a)); return; }
             setOpenTabs((prev) => {
                 const next = prev.filter((x) => x !== id);
@@ -1078,6 +1102,7 @@ function Shell() {
                is the thing worth keeping in a pocket window; system panels'
                equivalent reach is still the sheet's snap tiers. */
             if (isMobile && cat !== 'cardapp') return;
+            markWbDirty();
             setCardappFs(false);
             setFloatRects((prev) => (prev[type] ? prev : { ...prev, [type]: floatSeedRect(floatOrder.length) }));
             setFloatMinArr((prev) => prev.filter((x) => x !== type));
@@ -1094,6 +1119,7 @@ function Shell() {
             else setWorkbenchOpen(true);
         },
         dockPanel: (type) => {
+            markWbDirty();
             setFloatMinArr((prev) => prev.filter((x) => x !== type));
             setFloatOrder((prev) => prev.filter((x) => x !== type));
             setOpenTabs((prev) => (prev.includes(type) ? prev : [...prev, type]));
@@ -1105,20 +1131,26 @@ function Shell() {
             else setWorkbenchOpen(true);
         },
         closeFloat: (type) => {
+            markWbDirty();
             /* 矩形记忆(floatRects[type])刻意不抹 —— 重浮回原位。 */
             setFloatMinArr((prev) => prev.filter((x) => x !== type));
             setFloatOrder((prev) => prev.filter((x) => x !== type));
         },
         floatToFront: (type) => {
+            markWbDirty();
             setFloatOrder((prev) => (prev[prev.length - 1] === type ? prev : [...prev.filter((x) => x !== type), type]));
         },
         floatOrder, floatRects,
-        setFloatRect: (type, r) => setFloatRects((prev) => ({
-            ...prev,
-            [type]: clampForVp(r),
-        })),
+        setFloatRect: (type, r) => {
+            markWbDirty();
+            setFloatRects((prev) => ({
+                ...prev,
+                [type]: clampForVp(r),
+            }));
+        },
         floatMin,
         setFloatMin: (type, minimized) => {
+            markWbDirty();
             /* Re-clamp the position in both directions: pill clamps its anchor
                as a 148×40 pill body — still tappable after the keyboard shrinks
                the band; restore clamps the full rect — the window lands back
@@ -1136,6 +1168,7 @@ function Shell() {
                 : prev.filter((x) => x !== type)));
         },
         minimizeAllFloats: () => {
+            markWbDirty();
             setFloatRects((prev) => {
                 const next = { ...prev };
                 for (const tp of floatOrder) {
@@ -1153,8 +1186,10 @@ function Shell() {
             ));
         },
         cardappFs, setCardappFs,
-        wbExpand, setWbExpand,
+        wbExpand,
+        setWbExpand: (v) => { markWbDirty(); setWbExpand(v); },
         collapsePanels: () => {
+            markWbDirty();
             setCardappFs(false);
             /* 卡「收表面」:浮窗一并收档回抽屉 —— 留在外面就是没收净;
                矩形记忆保留,工作台重开后重浮仍回原位。 */
@@ -1208,6 +1243,7 @@ function Shell() {
         view, railTab, chats, chat, activeChat, charDir, gotoView, pickPersona, sidebarOpen, workbenchOpen,
         openTabs, activeTab, floatOrder, floatRects, floatMin, cardappFs, wbExpand, launcherSearch, panelParams,
         showHint, serverStatus, live, onNewChat, onRenameChat, onDeleteChat, onTogglePin, openPanel, refreshChats, clampForVp, floatSeedRect,
+        markWbDirty, markWbSwitch,
         cards, cardsMock, refreshCards, importDrafts, queueImport, dismissImportDraft,
         currentUser, refreshCurrentUser, personas, refreshPersonas, persona,
         openDropdown, accountPopOpen, settingsOpen, settingsTab, cmdkOpen, mobileDrawer,

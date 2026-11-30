@@ -384,6 +384,10 @@ html:not([data-vp="mobile"]) .mob-only { display: none; }
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     font-size: var(--fs-ui-sm); font-weight: 500; color: var(--fg-primary);
 }
+/* Bar controls must win over the invisible resize grips: on mobile the 20px
+   corner zones overlap the rightmost button's hit center (NE grip ate every
+   close click); the grips stay live on all bar-free corner/edge area. */
+.wb-float-bar button { position: relative; z-index: 4; }
 
 /* 浮窗八向缩放隐形热区:边 6px 透明条 + 角 14px 方块。
    .floating-win overflow:hidden,热区出不了外侧只能内嵌;
