@@ -38,12 +38,21 @@ Current declarations:
   card, seeded into every account's `characters/` by `checkForNewContent`.
 
 Scaffold can only carry what `CONTENT_TYPES` maps to a single file target
-(characters, backgrounds, themes, presets, worlds, ...). It **cannot**
-carry a CardApp asset tree — `card-apps/<name>/` is a directory payload
-with no content type, so the CardApp tree and the world-book JSON ship in
-`default/_seed/` (see its README), which `provisionSeedPool` materializes
-into `<dataRoot>/_seed/` on a fresh install. An existing
-`<dataRoot>/_seed/` is never merged or overwritten — operator pools win.
+(characters, backgrounds, themes, presets, worlds, ...). The starter
+card's CardApp tree needs no directory payload at all: it is embedded in
+the PNG under `extensions.card_app.files` and extracted into
+`<handle>/card-apps/<name>/` at mount/import time. Its companion world
+book still ships in `default/_seed/` (see its README), which
+`provisionSeedPool` materializes into `<dataRoot>/_seed/` on a fresh
+install. An existing `<dataRoot>/_seed/` is never merged or overwritten —
+operator pools win — but it **is** reconciled against the shipped
+`.seed-manifest.json` on every boot: a `card-apps/<name>` pool entry that
+proves to be release debris (byte-identical to a retired payload
+inventory, or to what this PNG itself embeds) is quarantined to
+`_seed/_retired/` so new accounts stop inheriting the old panel; an entry
+that matches nothing is left in place and logged as `stale` for explicit
+operator replacement. Exact semantics and recovery commands:
+`default/_seed/README.md` → "Upgrade behavior".
 
 To swap the starter card: replace the PNG here (and in `default/_seed/`
 for its companion assets); never re-add a `default_*` entry to
@@ -67,13 +76,15 @@ that already got the old card keep it. Options:
   sed -i '/我没想当掌门啊\.png/d' '<dataRoot>/<handle>/content.log'
   ```
 
-Companion payloads (`card-apps/`, `worlds/` entries) follow the pool's
-own rule — never overwrite — so backfill only adds what is missing:
+Companion payloads (`worlds/` entries) follow the pool's own rule —
+never overwrite — so backfill only adds what is missing:
 
 ```bash
 node scripts/seed-accounts.js --dataRoot <dataRoot> --dry-run   # preview
 node scripts/seed-accounts.js --dataRoot <dataRoot>             # apply
 ```
 
-If the CardApp tree itself changed, remove the account's stale
-`card-apps/<name>/` first, then run the backfill.
+If the CardApp tree itself changed, delete the account's extracted
+`card-apps/<name>/` — the next mount re-extracts from the card's own
+`card_app.files`. Files on disk are authoritative once present, so the
+account keeps running the stale tree until it is removed.

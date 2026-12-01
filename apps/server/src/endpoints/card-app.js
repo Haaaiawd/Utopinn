@@ -8,7 +8,7 @@ import sanitize from 'sanitize-filename';
 import { createGitClient } from '../git/client.js';
 
 import { resolvePathWithinParent } from '../util.js';
-import { loadCardData, ensureCardAppAssets } from '../card-runtime/mounts.js';
+import { loadCardData, ensureCardAppAssets, CardRuntimeError } from '../card-runtime/mounts.js';
 
 export const router = express.Router();
 
@@ -350,14 +350,27 @@ router.get('/:charId/*', async (request, response) => {
         // mount or import extracts them; without this the legacy UI's
         // activateCardApp hits 404 on the entry module. Mirror the card-runtime
         // lazy extraction — ensureCardAppAssets leaves files already on disk
-        // authoritative, so nothing user-edited is overwritten.
+        // authoritative, so nothing user-edited is overwritten. The decoded
+        // tree is reserved against the account quota before any file lands —
+        // a denial answers 413 instead of silently stranding the account
+        // over quota.
         if (!fullPath || !fs.existsSync(fullPath)) {
             try {
                 const card = await loadCardData(request.user.directories, charId);
-                if (card && ensureCardAppAssets(card, request.user.directories, charId)) {
+                // users.js is imported lazily: its module graph reads config
+                // at load time, which bare test imports of this router lack.
+                const { checkUserStorageQuota } = await import('../users.js');
+                if (card && await ensureCardAppAssets(card, request.user.directories, charId, charId, {
+                    checkQuota: (bytes) => checkUserStorageQuota(request.user, bytes, { fresh: true }),
+                })) {
                     fullPath = resolvePathWithinParent(charDir, filePath);
                 }
-            } catch { /* extraction failure falls through to the normal 404 */ }
+            } catch (err) {
+                if (err instanceof CardRuntimeError && err.status === 413) {
+                    return response.status(413).json({ error: err.message, usedBytes: err.extra?.usageBytes, quotaBytes: err.extra?.quotaBytes });
+                }
+                /* other extraction failures fall through to the normal 404 */
+            }
         }
 
         if (!fullPath || !fs.existsSync(fullPath)) {
@@ -376,12 +389,24 @@ router.get('/:charId/*', async (request, response) => {
 /**
  * Extract card_app.files from character data to the card-apps directory.
  * Removes the files content from the character data object (mutates it).
+ *
+ * Quota posture (mirrors card-runtime/mounts.js ensureCardAppAssets): the
+ * total DECODED size is reserved through `checkQuota` before any file is
+ * written — the embedded payload already consumed request-length quota,
+ * the extraction is the second copy and must not slip a ~1.4MB write past
+ * accounting. A violation throws CardRuntimeError(413) BEFORE the first
+ * write, so a denied extraction can never leave a partial tree; `files`
+ * stays on the character data (nothing is lost — a later lazy extraction
+ * re-reserves).
  * @param {object} charData - The character data object (parsed JSON)
  * @param {string} charId - The character ID (avatar name without .png)
  * @param {string} cardAppsDir - The card-apps base directory path
- * @returns {boolean} Whether any files were extracted
+ * @param {object} [options]
+ * @param {(bytes:number)=>Promise<object|null>} [options.checkQuota] pre-write reservation
+ * @returns {Promise<boolean>} Whether any files were extracted
+ * @throws {CardRuntimeError} 413 quota_exceeded when the reservation fails
  */
-export function extractCardAppFiles(charData, charId, cardAppsDir) {
+export async function extractCardAppFiles(charData, charId, cardAppsDir, { checkQuota = null } = {}) {
     const cardApp = charData?.data?.extensions?.card_app;
     if (!cardApp?.files || typeof cardApp.files !== 'object') {
         return false;
@@ -395,6 +420,10 @@ export function extractCardAppFiles(charData, charId, cardAppsDir) {
 
     const charAppDir = path.join(cardAppsDir, sanitize(charId));
 
+    // Plan first: resolve targets and decode up front so the reservation
+    // covers exactly what will land.
+    const plan = [];
+    let decodedBytes = 0;
     for (const [filePath, content] of entries) {
         const normalizedPath = String(filePath || '').replace(/\\/g, '/');
         const sanitizedPath = normalizedPath.split('/').map(segment => sanitize(segment)).join('/');
@@ -405,28 +434,33 @@ export function extractCardAppFiles(charData, charId, cardAppsDir) {
             continue;
         }
         const fullPath = path.join(charAppDir, sanitizedPath);
+        if (typeof content !== 'string') {
+            continue;
+        }
+        const base64Match = content.startsWith('data:') ? content.match(/^data:[^;]+;base64,(.+)$/s) : null;
+        const data = base64Match ? Buffer.from(base64Match[1], 'base64') : content;
+        decodedBytes += base64Match ? data.length : Buffer.byteLength(data, 'utf8');
+        plan.push({ fullPath, data });
+    }
 
-        // Create parent directories
+    if (checkQuota) {
+        const violation = await checkQuota(decodedBytes);
+        if (violation) {
+            throw new CardRuntimeError(413, 'quota_exceeded', violation.message, {
+                usageBytes: violation.usageBytes,
+                quotaBytes: violation.quotaBytes,
+                decodedBytes,
+            });
+        }
+    }
+
+    for (const { fullPath, data } of plan) {
+
         const dir = path.dirname(fullPath);
         if (!fs.existsSync(dir)) {
             fs.mkdirSync(dir, { recursive: true });
         }
-
-        // Write file content
-        if (typeof content === 'string') {
-            // Check if it's base64-encoded binary data
-            if (content.startsWith('data:')) {
-                // Data URL format: data:mime/type;base64,CONTENT
-                const base64Match = content.match(/^data:[^;]+;base64,(.+)$/);
-                if (base64Match) {
-                    fs.writeFileSync(fullPath, Buffer.from(base64Match[1], 'base64'));
-                } else {
-                    fs.writeFileSync(fullPath, content, 'utf8');
-                }
-            } else {
-                fs.writeFileSync(fullPath, content, 'utf8');
-            }
-        }
+        fs.writeFileSync(fullPath, data, typeof data === 'string' ? 'utf8' : undefined);
     }
 
     // Remove files content from character data to keep PNG small

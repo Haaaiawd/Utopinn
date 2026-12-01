@@ -22,7 +22,7 @@ import { parse, read, write } from '../character-card-parser.js';
 import { readCharacterFolderName, isCharacterFolderNameShared } from '../character-assets.js';
 import { invalidateThumbnail } from './thumbnails.js';
 import { importRisuSprites } from './sprites.js';
-import { getUserDirectories } from '../users.js';
+import { getUserDirectories, checkUserStorageQuota } from '../users.js';
 import { applyJsonPatch } from '../storage/repositories/json-patch.js';
 import { ByafParser } from '../byaf.js';
 import { CharXParser, persistCharXAssets } from '../charx.js';
@@ -2896,19 +2896,27 @@ router.post('/import', async function (request, response) {
             invalidateThumbnail(request.user.directories, 'avatar', `${preservedFileName}.png`);
         }
 
-        // Extract CardApp files from character data to independent directory
+        // Extract CardApp files from character data to independent directory.
+        // The decoded tree is reserved against the account quota first —
+        // a denial leaves the payload embedded (the card is still fully
+        // usable; the next mount/import retries the extraction).
         try {
             const charId = fileName.replace('.png', '');
             const charFilePath = path.join(request.user.directories.characters, `${fileName}.png`);
             const rawData = await readCharacterData(charFilePath);
             if (rawData) {
                 const charData = JSON.parse(rawData);
-                if (extractCardAppFiles(charData, charId, request.user.directories.cardApps)) {
+                if (await extractCardAppFiles(charData, charId, request.user.directories.cardApps, {
+                    checkQuota: (bytes) => checkUserStorageQuota(request.user, bytes, { fresh: true }),
+                })) {
                     // Re-write character data without the embedded files
                     await writeCharacterData(charFilePath, JSON.stringify(charData), charId, request, undefined, { requireExistingOutput: true });
                 }
             }
         } catch (cardAppErr) {
+            if (cardAppErr?.status === 413) {
+                return response.status(413).json({ error: cardAppErr.message, usedBytes: cardAppErr.extra?.usageBytes, quotaBytes: cardAppErr.extra?.quotaBytes });
+            }
             console.warn('[card-app] Failed to extract CardApp files during import:', cardAppErr);
         }
 

@@ -19,12 +19,12 @@ afterEach(() => {
 });
 
 describe('extractCardAppFiles', () => {
-    test('should return false when no card_app data exists', () => {
+    test('should return false when no card_app data exists', async () => {
         const charData = { data: { extensions: {} } };
-        expect(extractCardAppFiles(charData, 'test-char', cardAppsDir)).toBe(false);
+        expect(await extractCardAppFiles(charData, 'test-char', cardAppsDir)).toBe(false);
     });
 
-    test('should return false when card_app has no files', () => {
+    test('should return false when card_app has no files', async () => {
         const charData = {
             data: {
                 extensions: {
@@ -32,10 +32,10 @@ describe('extractCardAppFiles', () => {
                 },
             },
         };
-        expect(extractCardAppFiles(charData, 'test-char', cardAppsDir)).toBe(false);
+        expect(await extractCardAppFiles(charData, 'test-char', cardAppsDir)).toBe(false);
     });
 
-    test('should return false when files object is empty', () => {
+    test('should return false when files object is empty', async () => {
         const charData = {
             data: {
                 extensions: {
@@ -43,10 +43,10 @@ describe('extractCardAppFiles', () => {
                 },
             },
         };
-        expect(extractCardAppFiles(charData, 'test-char', cardAppsDir)).toBe(false);
+        expect(await extractCardAppFiles(charData, 'test-char', cardAppsDir)).toBe(false);
     });
 
-    test('should extract text files to the correct directory', () => {
+    test('should extract text files to the correct directory', async () => {
         const charData = {
             data: {
                 extensions: {
@@ -62,7 +62,7 @@ describe('extractCardAppFiles', () => {
             },
         };
 
-        const result = extractCardAppFiles(charData, 'test-char', cardAppsDir);
+        const result = await extractCardAppFiles(charData, 'test-char', cardAppsDir);
         expect(result).toBe(true);
 
         // Files should be written
@@ -80,7 +80,7 @@ describe('extractCardAppFiles', () => {
         expect(charData.data.extensions.card_app.entry).toBe('index.js');
     });
 
-    test('should extract files with subdirectory paths', () => {
+    test('should extract files with subdirectory paths', async () => {
         const charData = {
             data: {
                 extensions: {
@@ -95,14 +95,14 @@ describe('extractCardAppFiles', () => {
             },
         };
 
-        const result = extractCardAppFiles(charData, 'my-char', cardAppsDir);
+        const result = await extractCardAppFiles(charData, 'my-char', cardAppsDir);
         expect(result).toBe(true);
 
         expect(fs.existsSync(path.join(cardAppsDir, 'my-char', 'components', 'battle.js'))).toBe(true);
         expect(fs.existsSync(path.join(cardAppsDir, 'my-char', 'assets', 'bg.txt'))).toBe(true);
     });
 
-    test('should handle base64 data URL content', () => {
+    test('should handle base64 data URL content', async () => {
         const pngData = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
         const charData = {
             data: {
@@ -117,7 +117,7 @@ describe('extractCardAppFiles', () => {
             },
         };
 
-        const result = extractCardAppFiles(charData, 'test-char', cardAppsDir);
+        const result = await extractCardAppFiles(charData, 'test-char', cardAppsDir);
         expect(result).toBe(true);
 
         const iconPath = path.join(cardAppsDir, 'test-char', 'icon.png');
@@ -222,7 +222,7 @@ describe('packCardAppFiles', () => {
         expect(charData.data.extensions.card_app.files['components/ui.js']).toBe('ui code');
     });
 
-    test('extract then pack should roundtrip correctly', () => {
+    test('extract then pack should roundtrip correctly', async () => {
         const originalFiles = {
             'index.js': 'export function init() {}',
             'style.css': '.container { display: flex; }',
@@ -241,7 +241,7 @@ describe('packCardAppFiles', () => {
         };
 
         // Extract
-        extractCardAppFiles(charData, 'roundtrip', cardAppsDir);
+        await extractCardAppFiles(charData, 'roundtrip', cardAppsDir);
         expect(charData.data.extensions.card_app.files).toBeUndefined();
 
         // Pack
@@ -251,13 +251,13 @@ describe('packCardAppFiles', () => {
 });
 
 describe('extractCardAppFiles - edge cases', () => {
-    test('should handle null/undefined charData gracefully', () => {
-        expect(extractCardAppFiles(null, 'test', cardAppsDir)).toBe(false);
-        expect(extractCardAppFiles(undefined, 'test', cardAppsDir)).toBe(false);
-        expect(extractCardAppFiles({}, 'test', cardAppsDir)).toBe(false);
+    test('should handle null/undefined charData gracefully', async () => {
+        expect(await extractCardAppFiles(null, 'test', cardAppsDir)).toBe(false);
+        expect(await extractCardAppFiles(undefined, 'test', cardAppsDir)).toBe(false);
+        expect(await extractCardAppFiles({}, 'test', cardAppsDir)).toBe(false);
     });
 
-    test('should skip files with path traversal attempts', () => {
+    test('should skip files with path traversal attempts', async () => {
         const charData = {
             data: {
                 extensions: {
@@ -272,7 +272,7 @@ describe('extractCardAppFiles - edge cases', () => {
             },
         };
 
-        const result = extractCardAppFiles(charData, 'traversal-test', cardAppsDir);
+        const result = await extractCardAppFiles(charData, 'traversal-test', cardAppsDir);
         expect(result).toBe(true);
 
         // Safe file should exist
@@ -282,7 +282,7 @@ describe('extractCardAppFiles - edge cases', () => {
         expect(fs.existsSync(path.join(cardAppsDir, 'outside', 'passwd'))).toBe(false);
     });
 
-    test('should handle non-string file content gracefully', () => {
+    test('should handle non-string file content gracefully', async () => {
         const charData = {
             data: {
                 extensions: {
@@ -299,7 +299,7 @@ describe('extractCardAppFiles - edge cases', () => {
         };
 
         // Should not throw
-        const result = extractCardAppFiles(charData, 'type-test', cardAppsDir);
+        const result = await extractCardAppFiles(charData, 'type-test', cardAppsDir);
         expect(result).toBe(true);
 
         // Valid file should exist

@@ -1,0 +1,301 @@
+{
+  "version": 1,
+  "payload": {
+    "README.md": {
+      "sha256": "463040725f55d1d533ae7b3beec634c98613ce51727c40854f13a220ec6bbeba",
+      "bytes": 4521
+    },
+    "worlds/我没想当掌门啊｜世界书 v1.8.json": {
+      "sha256": "9226a722cb2224bce63adf5c90ceebf7445b6258771d26a4f263e3fd74cfa693",
+      "bytes": 1803780
+    }
+  },
+  "retired": {
+    "card-apps/我没想当掌门啊": {
+      "assets/01_命名角色/傅怀宁.webp": {
+        "sha256": "a490c357bcca97b00a108e331308290a000de8f7cb617121c8b0191bdbdadbd3",
+        "bytes": 18694
+      },
+      "assets/01_命名角色/叶照影.webp": {
+        "sha256": "7a79634019900b2924ff021a0f5b347e727f1fb33f43da6aaa683eadcf1303c9",
+        "bytes": 16656
+      },
+      "assets/01_命名角色/季无算.webp": {
+        "sha256": "b9475df3799404e2503d8a13feafc15d364cfbc9a8f063622b242c9b88ea61d6",
+        "bytes": 20990
+      },
+      "assets/01_命名角色/崔巡视.webp": {
+        "sha256": "ddd672de4c94dbb28cfe4204d85fd547b4eb8c971d4bd234d847b0e0020ffb88",
+        "bytes": 18780
+      },
+      "assets/01_命名角色/掌门_女.webp": {
+        "sha256": "440b8f34dc8cbc28232b321327347b628815dd3a1e9ae95dbe67c8769475e2ad",
+        "bytes": 17078
+      },
+      "assets/01_命名角色/掌门_男.webp": {
+        "sha256": "65e3b3d5542fa7835ad56a00e89e3739fbf50d68755149d94813857e1362cbc7",
+        "bytes": 20194
+      },
+      "assets/01_命名角色/李玄度.webp": {
+        "sha256": "1f7304aa9cabefe8b415a66d36e3f75419a502f24f38f1bc11b4339a0518247f",
+        "bytes": 14316
+      },
+      "assets/01_命名角色/林小满.webp": {
+        "sha256": "bceac9551872b91b8d421723e04a4a0462944111ad0066337077ba06f344d36f",
+        "bytes": 23722
+      },
+      "assets/01_命名角色/桑晚禾.webp": {
+        "sha256": "5e49d6e7419eef1608c48deeead69660c08fc575f26df87763bb9351d8c4c9e1",
+        "bytes": 24298
+      },
+      "assets/01_命名角色/清源真人.webp": {
+        "sha256": "80fb41103ee3151ceba827978d3af7c32b80ef63695d974b5feeceb5286c1aff",
+        "bytes": 21040
+      },
+      "assets/01_命名角色/祝不燃.webp": {
+        "sha256": "bee7de746c904c2da33e3e6a49d91ea5ed195561f9e4c22323a5a84e242ebf37",
+        "bytes": 23628
+      },
+      "assets/01_命名角色/聂清规.webp": {
+        "sha256": "475624910024d0c2da6eb0abb9739151fa4d06e9fcfb7d1721a2b2f46a8c8fd7",
+        "bytes": 14344
+      },
+      "assets/01_命名角色/萧景云_备选.webp": {
+        "sha256": "d486df433535482e8800c495c13684b3a4c64b6858cc771345cf7f21d96e38f9",
+        "bytes": 21338
+      },
+      "assets/01_命名角色/裴世充.webp": {
+        "sha256": "d082483aaba46adc74cd97e1ef38fb68769b3acbb80c7b637df1306e6e00fcde",
+        "bytes": 20510
+      },
+      "assets/01_命名角色/许三愿.webp": {
+        "sha256": "3bb3c9e9aac2ae381b9929fc08e82a7c683871e3bdaebd440b3040a590d62e30",
+        "bytes": 22316
+      },
+      "assets/01_命名角色/谢听簿.webp": {
+        "sha256": "25adc9bc5bc3e4b0cc261433e8a07359fe78b614e8bb3565c4fa243ede87149b",
+        "bytes": 15408
+      },
+      "assets/01_命名角色/陆守真.webp": {
+        "sha256": "b09775fe48bf81f6e0d0f65d86b46f3aa5f5237ebe0888ad368b88156ade345e",
+        "bytes": 23384
+      },
+      "assets/01_命名角色/顾长青.webp": {
+        "sha256": "250ac8e0194ac06dd66129005915d1a497024ced743b90d48b08a84a55016106",
+        "bytes": 25830
+      },
+      "assets/02_弟子候补/01_泪痣_男药修.webp": {
+        "sha256": "79aa038313efd1bce4bc9d74d642c1fdc05b74e364b8c4454284c5d33ebd819e",
+        "bytes": 17324
+      },
+      "assets/02_弟子候补/02_泪痣_女织修.webp": {
+        "sha256": "80208c8f952c3c2f00b067ee64e68ef4a1a53e5d1b6b0ab0659fb912f9fc1820",
+        "bytes": 13672
+      },
+      "assets/02_弟子候补/03_霜发_男符修.webp": {
+        "sha256": "deab6788016a81cdd54d77f9ae65ea00ca57ba4b718a12f1d29a154eb93b6919",
+        "bytes": 13034
+      },
+      "assets/02_弟子候补/04_霜发_女师姐.webp": {
+        "sha256": "460d2f9977ff7c79c925313d04852009aaf15a1829c9cccde48cbe4f9d699f80",
+        "bytes": 8782
+      },
+      "assets/02_弟子候补/05_战痕_男刀修.webp": {
+        "sha256": "bc5be67bddff86bd878f3deebee3b294191d1ff0d4de663843a91bcfc35434e9",
+        "bytes": 18980
+      },
+      "assets/02_弟子候补/06_战痕_女剑修.webp": {
+        "sha256": "af3fa6eeddd65be686b8434628ccb344bb7ddb71f356cbb97b6f689c428836d9",
+        "bytes": 18908
+      },
+      "assets/02_弟子候补/07_猫瞳_男夜行.webp": {
+        "sha256": "6c8258c05cb5ab96b65a32daab06f6de14732bf7f0ff1a096a9bd59fe84adec6",
+        "bytes": 16098
+      },
+      "assets/02_弟子候补/08_猫瞳_女夜行.webp": {
+        "sha256": "6709cb4a28c028f57c7d5f3bbaaca3101b5b3806ae0b999c0692579609b6267e",
+        "bytes": 13686
+      },
+      "assets/02_弟子候补/09_雀斑_男田修.webp": {
+        "sha256": "4d9144f63c7f148a8af6f71c59a98c4da99574d3a4d259cca6890f292aa41122",
+        "bytes": 18146
+      },
+      "assets/02_弟子候补/10_雀斑_女田修.webp": {
+        "sha256": "def8064a4de66b91da2f63df0bcc18326bf6ab24f5a0b57237d69f8d783d69c6",
+        "bytes": 18368
+      },
+      "assets/02_弟子候补/11_酒窝_男账修.webp": {
+        "sha256": "2364f114cb9f966d21b6d06e85fd92e3dd63c43d5234ae2c13b715c597b03db7",
+        "bytes": 18222
+      },
+      "assets/02_弟子候补/12_酒窝_女算子.webp": {
+        "sha256": "a0d2fdc9efeed131b8863f955b25fffb989036d8f9c1d02e9a91f7c0cfc08bce",
+        "bytes": 17764
+      },
+      "assets/03_众生NPC/01_愣头少年.webp": {
+        "sha256": "c07a31d9b091260196966862ed10beba9cdaec9a1a6a97867a503f83efc10bf8",
+        "bytes": 16310
+      },
+      "assets/03_众生NPC/02_机灵少女.webp": {
+        "sha256": "055914615d471e00ef706ec511e9b0c8eaa62f8ef8721318ea1804ecbb0b0e38",
+        "bytes": 12666
+      },
+      "assets/03_众生NPC/03_落魄散修.webp": {
+        "sha256": "2697661da5fc0160a881947693a312a932053ec1cc1af7a9a1b0b3b2c5a462f9",
+        "bytes": 19110
+      },
+      "assets/03_众生NPC/04_老吏账房.webp": {
+        "sha256": "b526fe63a97ae3f7af85be643ec979c27c82a0545072f1e1b5c13e7d58a93ac6",
+        "bytes": 15872
+      },
+      "assets/03_众生NPC/05_工坊师傅.webp": {
+        "sha256": "7d98689fc9ced98abc5fffa0faea66030bbe9f5006de7c4fd1cf301c162ce2f6",
+        "bytes": 19232
+      },
+      "assets/03_众生NPC/06_船家汉子.webp": {
+        "sha256": "bbebb8c393471eead7fc59054cd4f8dc9748f08725700364c7d45f4554679364",
+        "bytes": 22930
+      },
+      "assets/03_众生NPC/07_精明商妇.webp": {
+        "sha256": "5bf8bf1232d94321ad9138ba21561f40284a2d0bcf091654e8672c4226c19a23",
+        "bytes": 17722
+      },
+      "assets/03_众生NPC/08_笑面老仆.webp": {
+        "sha256": "6e210b5173b567e024d36f1fc8c990761b9a2221c89b33287455bb6045c9063b",
+        "bytes": 16100
+      },
+      "assets/03_众生NPC/09_板脸差役.webp": {
+        "sha256": "fab2b3e5ac8d4e89ccc61e997c5bc64f90865ef8a25ee2d69a73a3ebb406c811",
+        "bytes": 10018
+      },
+      "assets/03_众生NPC/10_怀才书生.webp": {
+        "sha256": "4cb59b463b0e1c27793741e3956e506d8aa6597c83ad5e70456d9bbf991a874d",
+        "bytes": 12232
+      },
+      "icons/信.svg": {
+        "sha256": "2943cea26042d718439817ef1087b071eda3d07f5feaaef7b5bab7cff9a04965",
+        "bytes": 837
+      },
+      "icons/债.svg": {
+        "sha256": "be6e856a174712002e247d4c88248f70641ccb68a74f01cf86110881f766b706",
+        "bytes": 2593
+      },
+      "icons/前坪.svg": {
+        "sha256": "76f8ef2c823261d1e8c82de53d2461493bc9a531eb811269f08538b26b582203",
+        "bytes": 1761
+      },
+      "icons/坐馆.svg": {
+        "sha256": "b69a8bd4b70ea99341a427ff2c2f155102970d0fd1e6ed0aaadccf539a945615",
+        "bytes": 2517
+      },
+      "icons/奇.svg": {
+        "sha256": "4a27fc1e29bdd5816c06b3c107d407f5cac6350009609b4e43173e9c2640232e",
+        "bytes": 652
+      },
+      "icons/契.svg": {
+        "sha256": "4967f5736d75c5d2bbdc5bce437a4e0a4be0fa029b14883e3fa0d5b271e67b69",
+        "bytes": 281
+      },
+      "icons/拟办.svg": {
+        "sha256": "2033b136e8344a65c5b8b374157529e9541b9e8db115355b4d5bca7fecf34961",
+        "bytes": 723
+      },
+      "icons/据.svg": {
+        "sha256": "40577c4b294e04f6fc8cd8823cac74e6bab4ea51da5c370540dd8462e4436576",
+        "bytes": 2126
+      },
+      "icons/灯笼.svg": {
+        "sha256": "d9bca9b0126c1c6e257ddc41715cf80309a182a69c3983f57b8b3b73a65e61cb",
+        "bytes": 740
+      },
+      "icons/灵石.svg": {
+        "sha256": "21d6291d0878bef4961c4fe9bb7e9c39919cde2532774ff09a25dfad4de825ce",
+        "bytes": 1576
+      },
+      "icons/物.svg": {
+        "sha256": "cbde5cefac9cd8859197ba8e3444c58e436db836a6aeae269de749b0b1110249",
+        "bytes": 975
+      },
+      "icons/玉佩.svg": {
+        "sha256": "933e04c2a3cf55086f9091f8aafa03cde3de823d52ce93624010a7a3ba2fb73e",
+        "bytes": 3336
+      },
+      "icons/盖印.svg": {
+        "sha256": "79932544acf8082161ed116e14b5f3d0545b849cc8aade41c1d4e3f991f93507",
+        "bytes": 535
+      },
+      "icons/秘录.svg": {
+        "sha256": "bcde64394cbe3050a7cc1a89c3dda241347f2d86fd9323732554b6fcb5d2473d",
+        "bytes": 1338
+      },
+      "icons/符.svg": {
+        "sha256": "b7b8ad88d6fed404f426ac0e0b5ade1a268274d17a63d0e154d631d0c169ed74",
+        "bytes": 514
+      },
+      "icons/转转.svg": {
+        "sha256": "4a5de9f403cbec63667054cddca34266a66dbc092a9bb2ca0ac038f413571abe",
+        "bytes": 1509
+      },
+      "icons/递话.svg": {
+        "sha256": "b35109048392ae50447443cda7611c1e492d88f9a689aaf9ec0307e051adbc61",
+        "bytes": 855
+      },
+      "icons/门环.svg": {
+        "sha256": "6403116a3737d9ff9c8efed8cb9d442ad56028741fd990c097e3345e35bd31ce",
+        "bytes": 995
+      },
+      "icons/飞书.svg": {
+        "sha256": "11d60887bb4d65af1386e46cc51a048669ef7d1bc8602c4e106e2dcf418b0a4e",
+        "bytes": 612
+      },
+      "index.js": {
+        "sha256": "cbaa1e54060b7df5b5bfe79cd24d078e32dd01f242880bcf11eeb5e91db5571f",
+        "bytes": 219516
+      },
+      "maps/宗门驻地手绘全图.webp": {
+        "sha256": "7fc5b69df8ce3f3a5fe75fd9426214f2df14347f5695938ababd478ae1f8f37e",
+        "bytes": 121582
+      },
+      "maps/青州七郡舆图.webp": {
+        "sha256": "6fe1b90c78e6b6d7fd5c3771ef11d0cbbca6fdf19fe80320193cebfa66fc0b3a",
+        "bytes": 209538
+      },
+      "portraits/叶照影.svg": {
+        "sha256": "ce72ca5b40ebb1924492e7ae3ea24e33b44d806d87b4be7db8578040f35cb3a5",
+        "bytes": 602
+      },
+      "portraits/季无算.svg": {
+        "sha256": "331f929c7a53b92cc974914d747bc4816389909e6765bbff0db272ff9006e0db",
+        "bytes": 599
+      },
+      "portraits/掌门.svg": {
+        "sha256": "f4f9170bf61ac3f13e69ea388c5ba0c73756b1daaaff747b7cce736d8cf7a1bd",
+        "bytes": 602
+      },
+      "portraits/林小满.svg": {
+        "sha256": "58ab9b8d69b2e69333ca590986b80297ea3d83aaa2581ceaa3d4ff1dd7a4ed4a",
+        "bytes": 605
+      },
+      "portraits/桑晚禾.svg": {
+        "sha256": "b5821e9bc2c3abdb9df6e6f4605fc7416e7c31ae213dec66c9e56c5072d396fb",
+        "bytes": 599
+      },
+      "portraits/祝不燃.svg": {
+        "sha256": "f85751e394b0129b26597c6fa16e52dcf3d3a0ddd7ae9f8acc9421d0c90ea307",
+        "bytes": 599
+      },
+      "portraits/聂清规.svg": {
+        "sha256": "94195884658e769a968a53203f6d32ad3f52b857241da064db55610dfdeca6c6",
+        "bytes": 605
+      },
+      "portraits/许三愿.svg": {
+        "sha256": "6ef857e6f1db56eff55c826789bfbedb939b52612fc01ccff3c42cddd105b3fb",
+        "bytes": 605
+      },
+      "style.css": {
+        "sha256": "41201c1ca3652c556d6a3d0742c402d6e224580e138cfd390aa91f229e226778",
+        "bytes": 68696
+      }
+    }
+  }
+}

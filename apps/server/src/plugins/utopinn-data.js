@@ -37,7 +37,7 @@ import sanitize from 'sanitize-filename';
 import { sync as writeFileAtomicSync } from 'write-file-atomic';
 
 import { isPng, readCardFromPng, toV2, writeCardToPng } from '@utopinn/formats';
-import { createBackupArchive, normalizeUserBackupSelection } from '../users.js';
+import { createBackupArchive, normalizeUserBackupSelection, checkUserStorageQuota } from '../users.js';
 import { createLanMigrationOffer, LAN_MIGRATION_PATH_PREFIX } from '../lan-migration.js';
 import { getRequestBaseUrl } from '../express-common.js';
 import { getConfigValue } from '../util.js';
@@ -427,7 +427,10 @@ async function commitCharacter(request, prepared, stem, { preserveChat = false, 
     // spec 卡:Risu additionalAssets(base64 立绘)落精灵目录并从卡面摘出
     importRisuSprites(directories, card);
     // card_app.files → card-apps/<stem>/ 下,卡面只留 enabled 等元数据
-    extractCardAppFiles(card, stem, directories.cardApps);
+    // 配额先记账:解码树若会撑爆配额,413 拒绝且不写半棵树(文件留在卡面里).
+    await extractCardAppFiles(card, stem, directories.cardApps, {
+        checkQuota: (bytes) => checkUserStorageQuota(request.user, bytes, { fresh: true }),
+    });
     // charx 辅助资产:精灵→characters/<显示名>/,背景/杂项→userImages/<显示名>/
     if (prepared.format === 'charx' && Array.isArray(prepared.auxAssets) && prepared.auxAssets.length > 0) {
         try {

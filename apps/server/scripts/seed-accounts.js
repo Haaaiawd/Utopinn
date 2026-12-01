@@ -58,7 +58,7 @@ Options:
 
 Seed pool layout:
   <dataRoot>/_seed/<directory-key>/<entry>  →  <dataRoot>/<handle>/<directory-key>/<entry>
-  Example: _seed/card-apps/我没想当掌门啊/  →  <handle>/card-apps/我没想当掌门啊/
+  Example: _seed/card-apps/<app-name>/   →  <handle>/card-apps/<app-name>/
 
 Behavior:
   Existing destination entries are skipped (user content always wins), so the

@@ -1130,12 +1130,21 @@ initUserStorage(globalThis.DATA_ROOT)
         // failure warns without holding startup — a broken starter card
         // must not take the server down.
         try {
-            const { provisioned, errors } = await provisionSeedPool();
+            const { provisioned, errors, reconcile } = await provisionSeedPool();
             if (provisioned) {
                 console.info('Provisioned _seed pool from the shipped default/_seed payload.');
             }
             for (const failure of errors) {
                 console.warn(`_seed pool provisioning failed for ${failure.source}:`, failure.error);
+            }
+            for (const retired of reconcile?.retired ?? []) {
+                console.info(`_seed pool: retired stale entry ${retired.entry} → ${retired.quarantinedTo}`);
+            }
+            for (const stale of reconcile?.stale ?? []) {
+                console.warn(`_seed pool: ${stale.entry} — ${stale.reason}`);
+            }
+            for (const failure of reconcile?.errors ?? []) {
+                console.warn(`_seed pool reconcile failed for ${failure.source}:`, failure.error);
             }
         } catch (error) {
             console.warn('_seed pool provisioning failed (starter card companions may be missing):', error);

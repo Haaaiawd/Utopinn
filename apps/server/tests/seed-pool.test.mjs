@@ -299,13 +299,12 @@ test('file entries publish whole via link and never clobber user content; dryRun
     assert.ok(!fs.existsSync(freshDirs.root), 'dryRun must not create the account tree');
 });
 
-test('service: createUserFromOAuth provisions the full starter payload — scaffold card + pool tree + mountable CardApp', async () => {
+test('service: createUserFromOAuth provisions the full starter payload — scaffold card + pool book + mountable CardApp', async () => {
     // The OAuth callback is not hermetic — it exchanges codes with
     // github/discord — so coverage drives createUserFromOAuth (the real
-    // seam, exported for tests) with a synthetic profile. Before the fix
-    // this path ran checkForNewContent only: the scaffold PNG landed but
-    // the _seed pool (card-apps/<name>/) never did, so mounting the
-    // starter card failed with card_app_assets_missing.
+    // seam, exported for tests) with a synthetic profile. The starter
+    // card embeds its CardApp tree in card_app.files, so the account's
+    // card-apps/<name>/ does not exist until the first mount extracts it.
     const dataRoot = path.join(scratchRoot, 'svc-oauth');
     fs.mkdirSync(dataRoot, { recursive: true });
     fs.writeFileSync(path.join(dataRoot, 'config.yaml'), 'enableUserAccounts: true\n');
@@ -342,13 +341,15 @@ test('service: createUserFromOAuth provisions the full starter payload — scaff
     const directories = getUserDirectories(user.handle);
     assert.ok(fs.existsSync(path.join(directories.characters, '我没想当掌门啊.png')),
         'the scaffold starter card must land in characters/');
-    assert.ok(fs.existsSync(path.join(directories.cardApps, '我没想当掌门啊', 'index.js')),
-        'the _seed pool must deliver the CardApp tree — the gap OAuth accounts hit');
 
-    // The mount that used to return card_app_assets_missing now succeeds.
+    // Mounting extracts card_app.files into card-apps/<name>/ — the path
+    // that used to 404 with card_app_assets_missing when the asset tree
+    // shipped separately.
     const mount = await createMount({ handle: user.handle, directories, charId: '我没想当掌门啊' });
     assert.ok(mount.id, 'the starter card must mint a mount, not fail card_app_assets_missing');
     assert.ok(entryFileExists(mount), 'the manifest entry file must exist on disk');
+    assert.ok(fs.existsSync(path.join(directories.cardApps, '我没想当掌门啊', 'index.js')),
+        'first mount must extract the embedded CardApp tree');
 });
 
 // ---------------------------------------------------------------------------
@@ -633,7 +634,8 @@ test('e2e: an admin-created account gets the full starter payload and the starte
     // /api/users/create previously ran only checkForNewContent — the
     // scaffold PNG landed but the _seed pool (card-apps/<name>/) never did,
     // so mounting the starter card failed with card_app_assets_missing.
-    // provisionNewAccount now runs both passes for every creation path.
+    // provisionNewAccount now runs both passes for every creation path; the
+    // asset tree itself ships inside the card and materializes on mount.
     const adminPassword = 'admin-pass-1234';
     const adminSalt = crypto.randomBytes(16).toString('base64');
     const adminHash = crypto.scryptSync(adminPassword.normalize(), adminSalt, 64).toString('base64');
@@ -662,8 +664,6 @@ test('e2e: an admin-created account gets the full starter payload and the starte
         const accountRoot = path.join(ctx.dataRoot, 'newbie');
         assert.ok(fs.existsSync(path.join(accountRoot, 'characters', '我没想当掌门啊.png')),
             'the scaffold starter card must land in characters/');
-        assert.ok(fs.existsSync(path.join(accountRoot, 'card-apps', '我没想当掌门啊', 'index.js')),
-            'the _seed pool must deliver the CardApp tree — the gap admin-created accounts hit');
 
         // The mount that used to return card_app_assets_missing now succeeds.
         const newbie = new Session();
@@ -675,8 +675,10 @@ test('e2e: an admin-created account gets the full starter payload and the starte
         const mount = await newbie.request(base, '/api/card-runtime/mounts',
             postJson(newbieToken, { charId: '我没想当掌门啊' }));
         const mountBody = await mount.text();
-        assert.equal(mount.status, 201, `mount must succeed now that the pool is delivered\n${mountBody}`);
+        assert.equal(mount.status, 201, `mount must succeed — the embedded CardApp tree extracts on demand\n${mountBody}`);
         assert.ok(JSON.parse(mountBody).mountId, 'the mount bundle carries a mountId');
+        assert.ok(fs.existsSync(path.join(accountRoot, 'card-apps', '我没想当掌门啊', 'index.js')),
+            'first mount must extract the embedded CardApp tree');
     }, {
         seed: (dataRoot) => {
             // A store with one admin account: the bootstrap default-user is
@@ -688,4 +690,105 @@ test('e2e: an admin-created account gets the full starter payload and the starte
             });
         },
     });
+});
+
+// ---------------------------------------------------------------------------
+// reconcileSeedPool — upgrade-aware pool maintenance (PR #81 review finding:
+// a pool provisioned by the previous release keeps shadowing the new PNG's
+// embedded CardApp tree for every NEW account).
+// ---------------------------------------------------------------------------
+
+/** sha256 inventory matching seed-content.js's hashTreeSha256 shape. */
+function fileInventory(dir) {
+    const inv = {};
+    for (const rel of listRelativeFiles(dir)) {
+        const buf = fs.readFileSync(path.join(dir, rel));
+        inv[rel] = { sha256: crypto.createHash('sha256').update(buf).digest('hex'), bytes: buf.length };
+    }
+    return inv;
+}
+
+function writeManifest(sourceDir, manifest) {
+    fs.mkdirSync(sourceDir, { recursive: true });
+    fs.writeFileSync(path.join(sourceDir, '.seed-manifest.json'), JSON.stringify(manifest));
+}
+
+test('reconcile: release-debris card-apps entry quarantined to _retired; operator-modified copy kept + reported', async () => {
+    const dataRoot = path.join(scratchRoot, 'reconcile-stale');
+    const debris = makeSeedEntry(dataRoot, 'card-apps', 'OldApp', {
+        'index.js': 'old release code',
+        'assets/x.bin': crypto.randomBytes(64),
+    });
+    const debrisFiles = listRelativeFiles(debris);
+    makeSeedEntry(dataRoot, 'card-apps', 'Tweaked', { 'index.js': 'operator edit' });
+
+    const fixtureSrc = path.join(scratchRoot, 'reconcile-src');
+    writeManifest(fixtureSrc, {
+        version: 1,
+        payload: {},
+        retired: { 'card-apps/OldApp': fileInventory(debris) },
+    });
+
+    globalThis.DATA_ROOT = dataRoot;
+    const { reconcileSeedPool } = await import('../src/services/seed-content.js');
+    const report = await reconcileSeedPool(path.join(dataRoot, '_seed'), { sourceDir: fixtureSrc });
+
+    assert.equal(report.manifestMatch, false, 'pool carries no manifest copy');
+    assert.deepEqual(report.errors, []);
+    assert.equal(report.retired.length, 1, 'debris retired');
+    assert.equal(report.retired[0].entry, 'card-apps/OldApp');
+    assert.ok(!fs.existsSync(debris), 'stale dir moved out of card-apps/');
+    const moved = path.join(dataRoot, '_seed', report.retired[0].quarantinedTo);
+    assert.deepEqual(listRelativeFiles(moved), debrisFiles, 'quarantine preserves the bytes (recoverable, not deleted)');
+    assert.equal(report.stale.length, 1);
+    assert.equal(report.stale[0].entry, 'card-apps/Tweaked');
+    assert.ok(fs.existsSync(path.join(dataRoot, '_seed', 'card-apps', 'Tweaked')),
+        'a copy matching no known payload is presumed operator-modified and preserved');
+
+    // And the account-creation pass no longer seeds the retired entry.
+    const dirs = makeUserDirs(path.join(dataRoot, 'newuser'));
+    const { seedUserDirectories } = await import('../src/services/seed-content.js');
+    const seeded = await seedUserDirectories(dirs);
+    assert.deepEqual(seeded.copied.filter(d => d.includes('OldApp')), [], 'retired entry never reaches new accounts');
+    assert.ok(fs.existsSync(path.join(dirs.cardApps, 'Tweaked')), 'the kept stale entry still seeds (explicit operator call pending)');
+});
+
+test('reconcile: a pool copy identical to the shipped card\'s embedded files retires as redundant', async () => {
+    const dataRoot = path.join(scratchRoot, 'reconcile-embedded');
+    const seedRoot = path.join(dataRoot, '_seed');
+    globalThis.DATA_ROOT = dataRoot;
+
+    // Materialize the pool entry exactly the way a mount would extract it —
+    // same decoder, so the embedded-inventory comparison is byte-honest.
+    const { readCardFromPng } = await import('@utopinn/formats');
+    const card = JSON.parse(readCardFromPng(fs.readFileSync(
+        path.join(serverDir, 'default', 'scaffold', 'characters', '我没想当掌门啊.png'))));
+    const { ensureCardAppAssets } = await import('../src/card-runtime/mounts.js');
+    const dirs = { cardApps: path.join(seedRoot, 'card-apps') };
+    assert.equal(await ensureCardAppAssets(card, dirs, '我没想当掌门啊'), true, 'embedded tree extracts');
+    const extracted = path.join(seedRoot, 'card-apps', '我没想当掌门啊');
+    assert.ok(fs.existsSync(path.join(extracted, 'index.js')));
+
+    const { reconcileSeedPool } = await import('../src/services/seed-content.js');
+    const report = await reconcileSeedPool(seedRoot);   // default sourceDir = shipped manifest
+    assert.equal(report.retired.length, 1);
+    assert.equal(report.retired[0].entry, 'card-apps/我没想当掌门啊');
+    assert.ok(!fs.existsSync(extracted), 'redundant pool copy quarantined');
+    assert.ok(report.stale.some(s => s.entry === 'worlds/我没想当掌门啊｜世界书 v1.8.json' || s.entry === 'README.md'),
+        'missing declared payload still reported');
+});
+
+test('provision: fresh pool carries .seed-manifest.json; next boot reconciles clean at this manifest level', async () => {
+    const dataRoot = path.join(scratchRoot, 'provision-marked');
+    globalThis.DATA_ROOT = dataRoot;
+    const { provisionSeedPool } = await import('../src/services/seed-content.js');
+    const first = await provisionSeedPool();
+    assert.equal(first.reason, 'provisioned');
+    assert.ok(fs.existsSync(path.join(dataRoot, '_seed', '.seed-manifest.json')), 'manifest shipped inside the pool');
+
+    const second = await provisionSeedPool();
+    assert.equal(second.reason, 'exists');
+    assert.equal(second.reconcile.manifestMatch, true, 'pool provably provisioned at this manifest level');
+    assert.deepEqual(second.reconcile.retired, []);
+    assert.deepEqual(second.reconcile.stale, [], 'a fresh pool has no drift');
 });
