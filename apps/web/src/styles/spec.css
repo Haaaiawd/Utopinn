@@ -401,10 +401,12 @@ html:not([data-vp="mobile"]) .mob-only { display: none; }
 .wb-float-rz-ne { top: 0; right: 0; width: 14px; height: 14px; cursor: nesw-resize; }
 .wb-float-rz-sw { bottom: 0; left: 0; width: 14px; height: 14px; cursor: nesw-resize; }
 
-/* 浮窗 resize 拖柄(右下可见握把,兼作 SE 角热区)。 */
+/* 浮窗 resize 拖柄(右下可见握把,兼作 SE 角热区)。
+   touch-action:none 与隐形热区同款 —— 指针捕获挡不住浏览器手势取消,
+   缺它触屏拖动会被滚动/缩放手势抢走。 */
 .wb-float-grip {
     position: absolute; right: 0; bottom: 0; width: 18px; height: 18px;
-    cursor: nwse-resize; z-index: 2;
+    cursor: nwse-resize; z-index: 2; touch-action: none;
 }
 .wb-float-grip::after {
     content: ""; position: absolute; right: 4px; bottom: 4px; width: 8px; height: 8px;

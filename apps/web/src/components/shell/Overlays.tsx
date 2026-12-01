@@ -42,7 +42,7 @@ import { createGroup, patchGroupChat } from '../../api/groups';
 import { CardMasonry, CardTile } from '../CardTile';
 import { PluginsSections, useServerPlugins } from '../views/plugins';
 import { useViewportInset, readVvKbdPx } from '../../lib/useViewportInset';
-import { resolveSheetSnap, sheetDragHeight } from '../../lib/mobileShell';
+import { resolveSheetSnap, sheetDragHeight, resolveKbdFloatAction, isEditableField, focusInsideFloat } from '../../lib/mobileShell';
 
 const mono = 'font-mono-ui';
 const inputCls = 'w-full rounded-lg px-2.5 text-[12px] outline-none';
@@ -70,10 +70,28 @@ export function MobileFrame() {
     const dragPidRef = useRef<number | null>(null);
     /* 软键盘遮挡 → --vv-kbd:composer/sheet/弹层锚位经 var() 消费;
        只在移动壳挂(桌面形态不渲染本帧,卸载即复位)。
-       Keyboard up → collapse every float to pills, yielding to the input:
-       the usable band shrinks with --vv-kbd, so a kept window would cover
-       chat plus the composer's top edge (pills tap back). */
-    useViewportInset((kbd) => { if (kbd > 0) s.minimizeAllFloats(); });
+       Keyboard policy discriminates WHO summoned the keyboard
+       (resolveKbdFloatAction): focus inside a floating CardApp iframe keeps
+       that float open — it IS the editor being typed into (the live
+       band-clamp fits it above the keyboard). Focus anywhere else —
+       composer, launcher, settings — yields every float to pills. */
+    useViewportInset((kbd) => { if (resolveKbdFloatAction(kbd, document.activeElement) === 'minimize') s.minimizeAllFloats(); });
+    /* Android resizes-content reports no positive inset (the layout itself
+       shrinks), so the inset callback can't see that keyboard — focus is the
+       reliable cross-platform signal: an editable field outside a float
+       wants the room → floats collapse to pills. The CardApp iframe itself
+       is not an editable element, so iframe taps never yield. */
+    const sRef = useRef(s);
+    sRef.current = s;
+    useEffect(() => {
+        const onFocusIn = (e: FocusEvent) => {
+            const el = e.target as Element | null;
+            if (focusInsideFloat(el)) return;
+            if (isEditableField(el)) sRef.current.minimizeAllFloats();
+        };
+        document.addEventListener('focusin', onFocusIn);
+        return () => document.removeEventListener('focusin', onFocusIn);
+    }, []);
 
     /* 规范稿 wireMobileSheetDrag:手柄行按下(钮除外)→ 跟手;
      * 坐标系统一:可用舞台高 availH = shell 高 − --vv-kbd 键盘遮挡,
