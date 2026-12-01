@@ -220,13 +220,15 @@ const zh: Record<string, string> = {
     'mob.view.noMobile': '该视图还没有移动端形态 —— 先回到对话,或换桌面视口查看',
     'mob.view.back': '返回对话',
     'mob.floats.archived': '{n} 个浮窗已收回面板',
+    'mob.float.raised': '已浮出 —— 面板从下方唤回',
 
     // diag/stats surface —— 观测面词条(diag 四子页 / stats 汇总与 WI 命中 /
     // top-job-slot / launcher 三桶 / 拆出钮)。append-only 块,勿并入上文。
     'panel.type.diag': '诊断与观测', 'panel.type.stats': '统计与命中率',
     'panel.desc.diag': 'Jobs · Trace · 报错 · 日志', 'panel.desc.stats': '生成统计与 WI 命中',
     'wb.detach': '拆出为悬浮窗', 'wb.fs': '全屏', 'wb.fsExit': '退出全屏 (ESC)',
-    'wb.dockPanel': '收档回右栏', 'wb.floatGrip': '拖拽调整大小',
+    'wb.dockPanel': '收档回面板', 'wb.floatGrip': '拖拽调整大小',
+    'wb.floatMin': '最小化为胶囊条', 'wb.floatRestore': '点按还原悬浮窗',
     'wb.expand': '占满聊天区', 'wb.restore': '还原工作区',
     'wb.launcher.cardapp': '卡绑面板(CardApp 宿主)', 'wb.launcher.system': '系统面板', 'wb.launcher.iframe': 'iframe 宿主',
     'wb.launcher.pinned': '推荐', 'wb.launcher.nocardapp': '该卡无 CardApp', 'wb.launcher.open': '已开',
@@ -720,13 +722,15 @@ const en: Record<string, string> = {
     'mob.view.noMobile': 'This view has no mobile form yet — return to chat or switch to a desktop viewport',
     'mob.view.back': 'Back to chat',
     'mob.floats.archived': '{n} floating panels docked',
+    'mob.float.raised': 'Floating — reopen the panel from below',
 
     // diag/stats surface —— 观测面词条(diag 四子页 / stats 汇总与 WI 命中 /
     // top-job-slot / launcher 三桶 / 拆出钮)。append-only 块,勿并入上文。
     'panel.type.diag': 'Diagnostics', 'panel.type.stats': 'Stats & Hits',
     'panel.desc.diag': 'Jobs · Trace · Errors · Logs', 'panel.desc.stats': 'Generation stats & WI hits',
     'wb.detach': 'Pop out to floating window', 'wb.fs': 'Fullscreen', 'wb.fsExit': 'Exit fullscreen (ESC)',
-    'wb.dockPanel': 'Dock back to workbench', 'wb.floatGrip': 'Drag to resize',
+    'wb.dockPanel': 'Dock back to sheet', 'wb.floatGrip': 'Drag to resize',
+    'wb.floatMin': 'Minimize to pill', 'wb.floatRestore': 'Tap to restore the floating window',
     'wb.expand': 'Fill chat area', 'wb.restore': 'Restore layout',
     'wb.launcher.cardapp': 'Card-bound panels (CardApp host)', 'wb.launcher.system': 'System panels', 'wb.launcher.iframe': 'iframe host',
     'wb.launcher.pinned': 'Recommended', 'wb.launcher.nocardapp': 'No CardApp on this card', 'wb.launcher.open': 'Open',

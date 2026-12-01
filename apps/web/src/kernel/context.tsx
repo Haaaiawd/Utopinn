@@ -163,7 +163,20 @@ export interface ShellCtx {
     /** 各板块浮窗矩形记忆(type → rect):收档/关闭不抹,重浮/刷新回原位;
      *  随 WbLayout 按会话存档。 */
     floatRects: Record<PanelType, FloatRect>;
-    setFloatRect: (type: PanelType, r: FloatRect) => void;
+    /** Commit a float rect. `fit` overrides the bounds the commit clamps
+     *  against: pill drags pass the pill body so the anchor lands where the
+     *  user dropped it while the remembered w/h is preserved for restore. */
+    setFloatRect: (type: PanelType, r: FloatRect, fit?: { w: number; h: number }) => void;
+    /** Mobile pill set: floats collapsed to a pill (parked at the window's
+     *  top-left anchor, draggable, tap restores the same rect). Mobile-only
+     *  flag — desktop has no pill form and the flag clears on flip; transient
+     *  and scoped to the current chat layout (a real chat switch can't
+     *  inherit another chat's pills), not persisted in WbLayout. */
+    floatMin: PanelType[];
+    setFloatMin: (type: PanelType, minimized: boolean) => void;
+    /** Collapse every float — yields to the input when the soft keyboard
+     *  rises / the composer takes focus. */
+    minimizeAllFloats: () => void;
     /** CardApp 全屏提升:cardapp 类板块激活时 tab 条给「全屏」钮;
      *  .cardapp-host 切 fixed inset-0(同树不 remount),ESC/关闭钮还原。 */
     cardappFs: boolean;

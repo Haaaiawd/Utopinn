@@ -61,3 +61,177 @@ export function resolveSheetSnap(sheetH: number, availH: number, velocityY: numb
 export function capMenuAbove(stageH: number, anchorBottom: number, topMargin = 12): number {
     return Math.max(0, stageH - anchorBottom - topMargin);
 }
+
+/* ——— Mobile float geometry (v2.0: cardapp-bucket panels may float over the mobile shell) ——— */
+
+/** Usable band for mobile floats (coordinate space = .mobile-shell padding box,
+ *  px; the fixed-position containing block is established by the shell's
+ *  backdrop-filter — see the .vaul-sheet note in spec.css):
+ *  w/h = band box size; top/bottom/left/right = the band's inner edges
+ *  (top includes the safe-area inset, bottom = min(box height − safe bottom,
+ *  composer dock top), left/right include landscape notches — the notch,
+ *  home indicator and composer can never swallow the title bar or drag grips). */
+export interface MobileFloatSpace {
+    w: number;
+    h: number;
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+}
+
+/** Minimum mobile float size (shared lower bound for drag + clamp) — smaller
+ *  than the desktop bound: a 320px floor on a 390px-wide screen leaves no room
+ *  for a "small window" to mean anything. */
+export const MOBILE_FLOAT_MIN_W = 200;
+export const MOBILE_FLOAT_MIN_H = 160;
+/** Outer margin (px) for default placement and dragging. */
+export const MOBILE_FLOAT_MARGIN = 12;
+
+const clampN = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** Clamp a rect into the usable band: size shrinks to fit (short screens /
+ *  keyboard may go below the min bound), no edge may leave the band — shared
+ *  terminus for drag, resize, archive hydration and viewport flips. */
+export function clampMobileFloatRect(
+    r: { x: number; y: number; w: number; h: number },
+    sp: MobileFloatSpace,
+): { x: number; y: number; w: number; h: number } {
+    const bandW = Math.max(0, sp.w - sp.left - sp.right);
+    const bandH = Math.max(0, sp.bottom - sp.top);
+    const minW = Math.min(MOBILE_FLOAT_MIN_W, bandW);
+    const minH = Math.min(MOBILE_FLOAT_MIN_H, bandH);
+    const w = clampN(r.w, minW, Math.max(minW, bandW));
+    const h = clampN(r.h, minH, Math.max(minH, bandH));
+    const x = clampN(r.x, sp.left, Math.max(sp.left, sp.w - sp.right - w));
+    const y = clampN(r.y, sp.top, Math.max(sp.top, sp.bottom - h));
+    return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+}
+
+/** Default placement when no remembered rect exists: ~2/3 width × ~45% height,
+ *  parked at the top-right with margin (newest chat lines live at the bottom —
+ *  a float over the upper area leaves new messages and the composer visible). */
+export function defaultMobileFloatRect(sp: MobileFloatSpace): { x: number; y: number; w: number; h: number } {
+    const w = Math.round(sp.w * (2 / 3));
+    const h = Math.round(sp.h * 0.45);
+    return clampMobileFloatRect({
+        x: sp.w - sp.right - w - MOBILE_FLOAT_MARGIN,
+        y: sp.top + MOBILE_FLOAT_MARGIN,
+        w,
+        h,
+    }, sp);
+}
+
+/* ——— Pill (minimized float) geometry + transient state ——— */
+
+/** Pill body size used for band clamping (px) — approximates the rendered
+ *  .mob-pill-bar capsule (~168×34 CSS). Drag and commit must clamp the pill
+ *  anchor against THIS size: clamping with the remembered window size pins
+ *  the pill inside the expanded rect's reachable region and snaps it away
+ *  from the user's drop point. */
+export const MOBILE_PILL_W = 148;
+export const MOBILE_PILL_H = 40;
+export const MOBILE_PILL_SIZE = { w: MOBILE_PILL_W, h: MOBILE_PILL_H } as const;
+
+/** Anchor-only clamp: keep a `size` box at the rect's (x,y) inside the band
+ *  and return just the clamped anchor — the remembered w/h pass through
+ *  untouched. Deliberately NOT routed through clampMobileFloatRect: the
+ *  window min bounds (200×160) would inflate a 148×40 pill body and shave
+ *  ~50px of reachable edge off every drop. A band narrower than the box
+ *  degenerates to the band edge — never NaN/negative. */
+export function clampFloatAnchor(
+    r: { x: number; y: number },
+    size: { w: number; h: number },
+    sp: MobileFloatSpace,
+): { x: number; y: number } {
+    const maxX = Math.max(sp.left, sp.w - sp.right - size.w);
+    const maxY = Math.max(sp.top, sp.bottom - size.h);
+    return {
+        x: Math.round(clampN(r.x, sp.left, maxX)),
+        y: Math.round(clampN(r.y, sp.top, maxY)),
+    };
+}
+
+/** Transient pill sets, scoped by chat-layout key (charDir/chatName).
+ *  A real chat switch can never inherit another chat's pills — reads under
+ *  a foreign key see an empty set — while data-resolution wbKey transitions
+ *  keep them (hydration-guard companion: the key is stable across mock→real
+ *  chat resolution). The '' bucket covers the unresolved/no-chat window;
+ *  real keys always contain '/', so they can never collide with it. */
+export type FloatMinMap = Record<string, string[]>;
+
+const EMPTY_FLOAT_MIN_LIST: readonly string[] = [];
+
+/** Stable identity: misses share one frozen-empty array so ctx memos aren't
+ *  busted by a fresh [] per render. */
+export function floatMinList(map: FloatMinMap, scope: string | null): string[] {
+    return (map[scope ?? ''] ?? EMPTY_FLOAT_MIN_LIST) as string[];
+}
+
+/** Toggle one type inside the scope's pill set; empty sets are dropped so
+ *  the map can't accumulate dead keys. Foreign-scope entries never merge —
+ *  writes always land on the caller's scope. */
+export function withFloatMin(map: FloatMinMap, scope: string | null, type: string, on: boolean): FloatMinMap {
+    const key = scope ?? '';
+    const cur = map[key] ?? [];
+    const next = on ? (cur.includes(type) ? cur : [...cur, type]) : cur.filter((x) => x !== type);
+    if (next.length === cur.length) return map;
+    const out = { ...map };
+    if (next.length) out[key] = next; else delete out[key];
+    return out;
+}
+
+/** Collapse the whole live float set under the caller's scope. */
+export function withAllFloatsMin(map: FloatMinMap, scope: string | null, floatOrder: readonly string[]): FloatMinMap {
+    const key = scope ?? '';
+    const cur = map[key] ?? [];
+    if (cur.length === floatOrder.length && floatOrder.every((tp) => cur.includes(tp))) return map;
+    const out = { ...map };
+    if (floatOrder.length) out[key] = [...floatOrder]; else delete out[key];
+    return out;
+}
+
+/** Remove a type from every scope (float closed/docked — no pill anywhere). */
+export function withoutFloatMin(map: FloatMinMap, type: string): FloatMinMap {
+    let dirty = false;
+    const out: FloatMinMap = {};
+    for (const [k, v] of Object.entries(map)) {
+        const next = v.filter((x) => x !== type);
+        if (next.length !== v.length) dirty = true;
+        if (next.length) out[k] = next;
+    }
+    return dirty ? out : map;
+}
+
+/* ——— Soft-keyboard float policy (focus-context discrimination) ——— */
+
+/** Is the focused node inside a floating window? Covers both real elements
+ *  (float chrome/panel fields) and the iframe element itself — focusing an
+ *  input inside the CardApp iframe sets document.activeElement to the
+ *  iframe, which is a descendant of the float slot. */
+export function focusInsideFloat(el: unknown): boolean {
+    return typeof (el as Element | null | undefined)?.closest === 'function'
+        && (el as Element).closest('.floating-win') !== null;
+}
+
+/** Is the focused node an editable field? Composer textarea, launcher
+ *  search, settings inputs — anything that can summon the soft keyboard. */
+export function isEditableField(el: unknown): boolean {
+    return typeof (el as Element | null | undefined)?.closest === 'function'
+        && (el as Element).closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null;
+}
+
+export type KbdFloatAction = 'none' | 'keep' | 'minimize';
+
+/** What the float layer does when the soft-keyboard inset changes:
+ *  - 'none'      → no positive inset (Android resizes-content reports 0 —
+ *                  the focusin path covers it instead).
+ *  - 'keep'      → the focused float owns the keyboard (its CardApp iframe
+ *                  field is being typed into) — it stays open and the live
+ *                  band-clamp fits it above the keyboard.
+ *  - 'minimize'  → focus is anywhere else (composer, launcher, settings,
+ *                  or nothing identifiable) — floats yield to pills. */
+export function resolveKbdFloatAction(kbdPx: number, activeEl: unknown): KbdFloatAction {
+    if (!(kbdPx > 0)) return 'none';
+    return focusInsideFloat(activeEl) ? 'keep' : 'minimize';
+}
