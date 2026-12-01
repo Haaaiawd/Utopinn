@@ -4,7 +4,7 @@
 // Same site also hosts the float-space measurement (readMobileFloatSpace):
 // .mobile-shell's padding box IS the fixed-position containing block; the
 // usable band = shell minus safe-area and the composer top edge.
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { computeKeyboardInset, type MobileFloatSpace } from './mobileShell';
 
 /** --vv-kbd 现值(px):写侧是本 hook;读侧给 sheet 拖拽的
@@ -50,6 +50,53 @@ export function readMobileFloatSpace(anchor?: Element | null): { ox: number; oy:
             right: inset('Right'),
         },
     };
+}
+
+/* ——— Float usable-band change subscription ———
+ * The float band (readMobileFloatSpace) shrinks whenever the viewport does:
+ * iOS keyboard lifts the composer via --vv-kbd (vv resize/scroll), Android
+ * resizes-content shrinks the layout itself (window resize), rotations and
+ * split-screen change both. Subscribers re-fit display geometry on every
+ * rAF-merged tick; listeners attach on first subscriber and detach on last. */
+const bandSubs = new Set<() => void>();
+let bandRaf = 0;
+
+const bandSchedule = () => { if (!bandRaf) bandRaf = requestAnimationFrame(bandFire); };
+function bandFire() {
+    bandRaf = 0;
+    for (const cb of [...bandSubs]) { try { cb(); } catch { /* one bad slot must not starve the rest */ } }
+}
+function setBandArmed(armed: boolean) {
+    const vv = window.visualViewport;
+    const on = () => {
+        window.addEventListener('resize', bandSchedule);
+        vv?.addEventListener('resize', bandSchedule);
+        vv?.addEventListener('scroll', bandSchedule);
+    };
+    const off = () => {
+        window.removeEventListener('resize', bandSchedule);
+        vv?.removeEventListener('resize', bandSchedule);
+        vv?.removeEventListener('scroll', bandSchedule);
+        if (bandRaf) { cancelAnimationFrame(bandRaf); bandRaf = 0; }
+    };
+    if (armed) on(); else off();
+}
+
+/** Subscribe to usable-band changes. Returns the unsubscribe. */
+export function subscribeFloatBand(cb: () => void): () => void {
+    bandSubs.add(cb);
+    if (bandSubs.size === 1) setBandArmed(true);
+    return () => {
+        bandSubs.delete(cb);
+        if (bandSubs.size === 0) setBandArmed(false);
+    };
+}
+
+/** React form of subscribeFloatBand — a re-render tick per band change. */
+export function useFloatBandTick(): number {
+    const [tick, setTick] = useState(0);
+    useEffect(() => subscribeFloatBand(() => setTick((t) => t + 1)), []);
+    return tick;
 }
 
 /** onKbd: called with the recomputed --vv-kbd px on every update (0 = keyboard

@@ -121,3 +121,117 @@ export function defaultMobileFloatRect(sp: MobileFloatSpace): { x: number; y: nu
         h,
     }, sp);
 }
+
+/* ——— Pill (minimized float) geometry + transient state ——— */
+
+/** Pill body size used for band clamping (px) — approximates the rendered
+ *  .mob-pill-bar capsule (~168×34 CSS). Drag and commit must clamp the pill
+ *  anchor against THIS size: clamping with the remembered window size pins
+ *  the pill inside the expanded rect's reachable region and snaps it away
+ *  from the user's drop point. */
+export const MOBILE_PILL_W = 148;
+export const MOBILE_PILL_H = 40;
+export const MOBILE_PILL_SIZE = { w: MOBILE_PILL_W, h: MOBILE_PILL_H } as const;
+
+/** Anchor-only clamp: keep a `size` box at the rect's (x,y) inside the band
+ *  and return just the clamped anchor — the remembered w/h pass through
+ *  untouched. Deliberately NOT routed through clampMobileFloatRect: the
+ *  window min bounds (200×160) would inflate a 148×40 pill body and shave
+ *  ~50px of reachable edge off every drop. A band narrower than the box
+ *  degenerates to the band edge — never NaN/negative. */
+export function clampFloatAnchor(
+    r: { x: number; y: number },
+    size: { w: number; h: number },
+    sp: MobileFloatSpace,
+): { x: number; y: number } {
+    const maxX = Math.max(sp.left, sp.w - sp.right - size.w);
+    const maxY = Math.max(sp.top, sp.bottom - size.h);
+    return {
+        x: Math.round(clampN(r.x, sp.left, maxX)),
+        y: Math.round(clampN(r.y, sp.top, maxY)),
+    };
+}
+
+/** Transient pill sets, scoped by chat-layout key (charDir/chatName).
+ *  A real chat switch can never inherit another chat's pills — reads under
+ *  a foreign key see an empty set — while data-resolution wbKey transitions
+ *  keep them (hydration-guard companion: the key is stable across mock→real
+ *  chat resolution). The '' bucket covers the unresolved/no-chat window;
+ *  real keys always contain '/', so they can never collide with it. */
+export type FloatMinMap = Record<string, string[]>;
+
+const EMPTY_FLOAT_MIN_LIST: readonly string[] = [];
+
+/** Stable identity: misses share one frozen-empty array so ctx memos aren't
+ *  busted by a fresh [] per render. */
+export function floatMinList(map: FloatMinMap, scope: string | null): string[] {
+    return (map[scope ?? ''] ?? EMPTY_FLOAT_MIN_LIST) as string[];
+}
+
+/** Toggle one type inside the scope's pill set; empty sets are dropped so
+ *  the map can't accumulate dead keys. Foreign-scope entries never merge —
+ *  writes always land on the caller's scope. */
+export function withFloatMin(map: FloatMinMap, scope: string | null, type: string, on: boolean): FloatMinMap {
+    const key = scope ?? '';
+    const cur = map[key] ?? [];
+    const next = on ? (cur.includes(type) ? cur : [...cur, type]) : cur.filter((x) => x !== type);
+    if (next.length === cur.length) return map;
+    const out = { ...map };
+    if (next.length) out[key] = next; else delete out[key];
+    return out;
+}
+
+/** Collapse the whole live float set under the caller's scope. */
+export function withAllFloatsMin(map: FloatMinMap, scope: string | null, floatOrder: readonly string[]): FloatMinMap {
+    const key = scope ?? '';
+    const cur = map[key] ?? [];
+    if (cur.length === floatOrder.length && floatOrder.every((tp) => cur.includes(tp))) return map;
+    const out = { ...map };
+    if (floatOrder.length) out[key] = [...floatOrder]; else delete out[key];
+    return out;
+}
+
+/** Remove a type from every scope (float closed/docked — no pill anywhere). */
+export function withoutFloatMin(map: FloatMinMap, type: string): FloatMinMap {
+    let dirty = false;
+    const out: FloatMinMap = {};
+    for (const [k, v] of Object.entries(map)) {
+        const next = v.filter((x) => x !== type);
+        if (next.length !== v.length) dirty = true;
+        if (next.length) out[k] = next;
+    }
+    return dirty ? out : map;
+}
+
+/* ——— Soft-keyboard float policy (focus-context discrimination) ——— */
+
+/** Is the focused node inside a floating window? Covers both real elements
+ *  (float chrome/panel fields) and the iframe element itself — focusing an
+ *  input inside the CardApp iframe sets document.activeElement to the
+ *  iframe, which is a descendant of the float slot. */
+export function focusInsideFloat(el: unknown): boolean {
+    return typeof (el as Element | null | undefined)?.closest === 'function'
+        && (el as Element).closest('.floating-win') !== null;
+}
+
+/** Is the focused node an editable field? Composer textarea, launcher
+ *  search, settings inputs — anything that can summon the soft keyboard. */
+export function isEditableField(el: unknown): boolean {
+    return typeof (el as Element | null | undefined)?.closest === 'function'
+        && (el as Element).closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null;
+}
+
+export type KbdFloatAction = 'none' | 'keep' | 'minimize';
+
+/** What the float layer does when the soft-keyboard inset changes:
+ *  - 'none'      → no positive inset (Android resizes-content reports 0 —
+ *                  the focusin path covers it instead).
+ *  - 'keep'      → the focused float owns the keyboard (its CardApp iframe
+ *                  field is being typed into) — it stays open and the live
+ *                  band-clamp fits it above the keyboard.
+ *  - 'minimize'  → focus is anywhere else (composer, launcher, settings,
+ *                  or nothing identifiable) — floats yield to pills. */
+export function resolveKbdFloatAction(kbdPx: number, activeEl: unknown): KbdFloatAction {
+    if (!(kbdPx > 0)) return 'none';
+    return focusInsideFloat(activeEl) ? 'keep' : 'minimize';
+}
