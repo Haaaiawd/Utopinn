@@ -45,7 +45,14 @@ the PNG under `extensions.card_app.files` and extracted into
 book still ships in `default/_seed/` (see its README), which
 `provisionSeedPool` materializes into `<dataRoot>/_seed/` on a fresh
 install. An existing `<dataRoot>/_seed/` is never merged or overwritten —
-operator pools win.
+operator pools win — but it **is** reconciled against the shipped
+`.seed-manifest.json` on every boot: a `card-apps/<name>` pool entry that
+proves to be release debris (byte-identical to a retired payload
+inventory, or to what this PNG itself embeds) is quarantined to
+`_seed/_retired/` so new accounts stop inheriting the old panel; an entry
+that matches nothing is left in place and logged as `stale` for explicit
+operator replacement. Exact semantics and recovery commands:
+`default/_seed/README.md` → "Upgrade behavior".
 
 To swap the starter card: replace the PNG here (and in `default/_seed/`
 for its companion assets); never re-add a `default_*` entry to

@@ -18,6 +18,14 @@
  *     resolves against it.
  *   - Never overwrites: an already-existing destination entry is skipped
  *     wholesale, so the pass is idempotent and user edits always win.
+ *   - Upgrade-aware, not silent: an EXISTING pool is reconciled against
+ *     the shipped `.seed-manifest.json` fingerprints (reconcileSeedPool).
+ *     `card-apps/` entries provably byte-identical to a retired release
+ *     payload — or to the card's own embedded files — are quarantined
+ *     into `_seed/_retired/` so they stop shadowing embedded assets for
+ *     new accounts; anything else stays put and is reported for explicit
+ *     operator replacement. Nothing is deleted and nothing ambiguous is
+ *     touched.
  *   - Non-fatal: a missing or unreadable pool, and any individual entry
  *     that fails to copy, is reported on the return value instead of
  *     thrown — callers must not let seeding block account creation.
@@ -38,12 +46,27 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { readCardFromPng } from '@utopinn/formats';
 import { USER_DIRECTORY_TEMPLATE } from '../constants.js';
 import { serverDirectory } from '../server-directory.js';
 import { setPermissionsSync } from '../util.js';
 
 /** Seed pool root directory name (instance-level, not per-user). */
 export const SEED_ROOT_DIRNAME = '_seed';
+
+/**
+ * Pool provenance manifest — lives at `default/_seed/.seed-manifest.json`,
+ * copies into `<dataRoot>/_seed/` at provision time (a pool carrying the
+ * shipped manifest byte-for-byte is provably release-provisioned at that
+ * manifest level). `payload` fingerprints the shipped entries; `retired`
+ * carries inventories of payloads previous releases shipped but this one
+ * does not — a pool entry byte-identical to a retired inventory is
+ * provably release debris, not operator content.
+ */
+export const SEED_MANIFEST_FILENAME = '.seed-manifest.json';
+
+/** Quarantine root inside the pool for retired entries (renamed, never deleted). */
+export const SEED_RETIRED_DIRNAME = '_retired';
 
 /**
  * Shipped seed payload — `<server>/default/_seed/`. scaffold can only
@@ -283,6 +306,217 @@ export async function seedUserDirectories(directories, { dryRun = false, checkQu
 }
 
 /**
+ * sha256 inventory {relpath: {sha256, bytes}} of a pool entry — the
+ * provenance unit reconcile compares against the manifest. `.git`
+ * subtrees are skipped like the copy filter, so an operator's own repo
+ * history under a pool entry does not flip its fingerprint.
+ * @param {string} root
+ * @returns {Promise<Map<string,{sha256:string,bytes:number}>>}
+ */
+async function hashTreeSha256(root) {
+    const inv = new Map();
+    const stack = [root];
+    while (stack.length > 0) {
+        const current = stack.pop();
+        for (const entry of await fs.promises.readdir(current, { withFileTypes: true })) {
+            if (SEED_ENTRY_EXCLUSIONS.has(entry.name)) {
+                continue;
+            }
+            const fullPath = path.join(current, entry.name);
+            if (entry.isDirectory()) {
+                stack.push(fullPath);
+                continue;
+            }
+            if (!entry.isFile()) {
+                continue;
+            }
+            const rel = path.relative(root, fullPath).split(path.sep).join('/');
+            const buf = await fs.promises.readFile(fullPath);
+            inv.set(rel, { sha256: crypto.createHash('sha256').update(buf).digest('hex'), bytes: buf.length });
+        }
+    }
+    return inv;
+}
+
+/**
+ * Exact-inventory comparison — every declared file must exist with the
+ * same sha256 and size, and the pool side may carry no extras. Only an
+ * exact match proves the entry is untouched release material; anything
+ * else is presumed operator-modified.
+ */
+function inventoryMatches(declared, inv) {
+    if (!declared || typeof declared !== 'object' || !(inv instanceof Map)) {
+        return false;
+    }
+    const keys = Object.keys(declared);
+    if (keys.length !== inv.size) {
+        return false;
+    }
+    for (const rel of keys) {
+        const got = inv.get(rel);
+        const want = declared[rel];
+        if (!got || got.sha256 !== want?.sha256 || got.bytes !== want?.bytes) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * What the starter card itself would extract for `card-apps/<name>` —
+ * the embedded `card_app.files` decoded the same way
+ * card-runtime/mounts.js decodes them (data: URLs → binary payload,
+ * text → utf8), hashed into the same inventory shape. `name` resolves
+ * against the pool's own `characters/` first, then the shipped
+ * `default/scaffold/characters/`. null when no card embeds files.
+ */
+async function embeddedCardAppInventory(seedRoot, name) {
+    for (const pngPath of [
+        path.join(seedRoot, 'characters', `${name}.png`),
+        path.join(serverDirectory, 'default', 'scaffold', 'characters', `${name}.png`),
+    ]) {
+        let files;
+        try {
+            const card = JSON.parse(readCardFromPng(await fs.promises.readFile(pngPath)));
+            files = card?.data?.extensions?.card_app?.files;
+        } catch {
+            continue;
+        }
+        if (!files || typeof files !== 'object') {
+            continue;
+        }
+        const inv = {};
+        for (const [filePath, content] of Object.entries(files)) {
+            if (typeof content !== 'string') {
+                continue;
+            }
+            const rel = filePath.replace(/\\/g, '/');
+            const base64 = content.match(/^data:[^;]+;base64,(.+)$/s);
+            const buf = base64 ? Buffer.from(base64[1], 'base64') : Buffer.from(content, 'utf8');
+            inv[rel] = { sha256: crypto.createHash('sha256').update(buf).digest('hex'), bytes: buf.length };
+        }
+        return inv;
+    }
+    return null;
+}
+
+/**
+ * Move a provably-stale pool entry into `<seedRoot>/_retired/<ts>/…`.
+ * Quarantine is a rename — nothing is deleted, so an operator who
+ * disagrees can move it back; `seedUserDirectories` never reads
+ * `_retired` (it only walks USER_DIRECTORY_TEMPLATE subdirectories).
+ */
+async function quarantineSeedEntry(seedRoot, rel, entryDir, report) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const dest = path.join(seedRoot, SEED_RETIRED_DIRNAME, stamp, rel);
+    try {
+        await fs.promises.mkdir(path.dirname(dest), { recursive: true });
+        await fs.promises.rename(entryDir, dest);
+        report.retired.push({ entry: rel, quarantinedTo: path.relative(seedRoot, dest) });
+    } catch (error) {
+        report.errors.push({ source: entryDir, error });
+    }
+}
+
+/**
+ * Reconcile an EXISTING pool against the shipped manifest — runs every
+ * boot inside provisionSeedPool's `exists` branch so an upgrade can act
+ * on what the previous release left behind.
+ *
+ * The concrete harm this prevents: a pool provisioned by the previous
+ * release carries `card-apps/<name>` — and mounts.js serves files on
+ * disk before embedded ones, so every new account inheriting that copy
+ * silently keeps the OLD panel even though the new starter PNG embeds a
+ * newer tree. The sweep retires a pool `card-apps/<name>` only when its
+ * bytes prove it is release material (byte-identical to a `retired`
+ * manifest inventory, or to what the card itself would extract — a
+ * redundant duplicate, not operator work). Anything else is left in
+ * place and reported on `stale` for EXPLICIT operator replacement —
+ * `<dataRoot>/_seed` is operator-owned and nothing here deletes or
+ * overwrites ambiguous content.
+ *
+ * @param {string} seedRoot Existing `<dataRoot>/_seed`
+ * @param {object} [options]
+ * @param {string} [options.sourceDir] Shipped payload root (for tests)
+ * @returns {Promise<{manifestMatch:boolean, retired:{entry:string,quarantinedTo:string}[], stale:{entry:string,reason:string}[], errors:{source:string,error:Error}[]}>}
+ */
+export async function reconcileSeedPool(seedRoot, { sourceDir = DEFAULT_SEED_SOURCE_DIR } = {}) {
+    const report = { manifestMatch: false, retired: [], stale: [], errors: [] };
+    const manifestPath = path.join(sourceDir, SEED_MANIFEST_FILENAME);
+    let manifest;
+    let manifestBytes;
+    try {
+        manifestBytes = await fs.promises.readFile(manifestPath);
+        manifest = JSON.parse(manifestBytes.toString('utf8'));
+    } catch {
+        // Older payloads carried no manifest — without fingerprints there is
+        // nothing to prove staleness against; leave the pool untouched.
+        return report;
+    }
+    const poolManifest = await fs.promises.readFile(path.join(seedRoot, SEED_MANIFEST_FILENAME)).catch(() => null);
+    report.manifestMatch = !!(poolManifest && poolManifest.equals(manifestBytes));
+
+    const poolCardApps = path.join(seedRoot, 'card-apps');
+    let entries = [];
+    try {
+        entries = await fs.promises.readdir(poolCardApps, { withFileTypes: true });
+    } catch (error) {
+        if (error?.code !== 'ENOENT') {
+            report.errors.push({ source: poolCardApps, error });
+        }
+    }
+    for (const entry of entries) {
+        const rel = `card-apps/${entry.name}`;
+        const entryDir = path.join(poolCardApps, entry.name);
+        if (!entry.isDirectory()) {
+            report.stale.push({ entry: rel, reason: 'unexpected file under card-apps/' });
+            continue;
+        }
+        let inv;
+        try {
+            inv = await hashTreeSha256(entryDir);
+        } catch (error) {
+            report.errors.push({ source: entryDir, error });
+            continue;
+        }
+        if (inventoryMatches(manifest.retired?.[rel], inv)) {
+            await quarantineSeedEntry(seedRoot, rel, entryDir, report);
+            continue;
+        }
+        const embedded = await embeddedCardAppInventory(seedRoot, entry.name);
+        if (embedded && inventoryMatches(embedded, inv)) {
+            // Byte-identical to what the card embeds — the pool copy is
+            // redundant, and keeping it invites silent divergence.
+            await quarantineSeedEntry(seedRoot, rel, entryDir, report);
+            continue;
+        }
+        report.stale.push({
+            entry: rel,
+            reason: 'pool card-app copy neither matches a known release payload nor the card\'s embedded files — presumed operator-modified; it keeps shadowing the embedded tree for NEW accounts until replaced or retired (see _seed/README.md)',
+        });
+    }
+
+    // Declared-payload drift is reported, never auto-replaced — operator
+    // edits to a pool file are real edits, not shadowing.
+    for (const [rel, want] of Object.entries(manifest.payload ?? {})) {
+        const file = path.join(seedRoot, rel);
+        if (!fs.existsSync(file)) {
+            report.stale.push({ entry: rel, reason: 'declared payload file missing from the pool' });
+            continue;
+        }
+        try {
+            const got = crypto.createHash('sha256').update(await fs.promises.readFile(file)).digest('hex');
+            if (got !== want.sha256) {
+                report.stale.push({ entry: rel, reason: 'pool copy differs from the shipped payload — presumed operator-modified' });
+            }
+        } catch (error) {
+            report.errors.push({ source: file, error });
+        }
+    }
+    return report;
+}
+
+/**
  * First-boot pool provisioning — materializes `<dataRoot>/_seed/` from
  * the shipped `default/_seed/` payload when the data root has no pool.
  *
@@ -294,8 +528,11 @@ export async function seedUserDirectories(directories, { dryRun = false, checkQu
  *     card's companions reach the first registered account;
  *   - an already-existing `<dataRoot>/_seed` → skipped wholesale —
  *     an operator-provisioned pool always wins, never merged, never
- *     overwritten. Idempotent: the existence gate means the copy does
- *     not re-run on subsequent boots.
+ *     overwritten — but it IS reconciled against the shipped manifest
+ *     (reconcileSeedPool): provably-stale `card-apps/` shadows from
+ *     previous releases are quarantined to `_retired/`, everything else
+ *     is reported for explicit replacement. Idempotent: the existence
+ *     gate means the copy does not re-run on subsequent boots.
  *
  * The whole tree publishes through the same staged `.seed-*` copy +
  * mkdir-claim used per account: a failure either unwinds the claimed
@@ -305,7 +542,7 @@ export async function seedUserDirectories(directories, { dryRun = false, checkQu
  * and continues; a broken starter card must not stop the server.
  * @param {object} [options]
  * @param {string} [options.sourceDir] Payload root (default: <server>/default/_seed)
- * @returns {Promise<{provisioned: boolean, reason: 'provisioned'|'exists'|'no-payload'|'no-data-root'|'failed', errors: {source: string, error: Error}[]}>}
+ * @returns {Promise<{provisioned: boolean, reason: 'provisioned'|'exists'|'no-payload'|'no-data-root'|'failed', errors: {source: string, error: Error}[], reconcile?: object}>}
  */
 export async function provisionSeedPool({ sourceDir = DEFAULT_SEED_SOURCE_DIR } = {}) {
     const report = { provisioned: false, reason: 'no-data-root', errors: [] };
@@ -319,6 +556,7 @@ export async function provisionSeedPool({ sourceDir = DEFAULT_SEED_SOURCE_DIR } 
     }
     if (fs.existsSync(seedRoot)) {
         report.reason = 'exists';
+        report.reconcile = await reconcileSeedPool(seedRoot, { sourceDir });
         return report;
     }
     try {
