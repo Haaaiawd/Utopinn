@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
     useShell, useContribs,
     DEFAULT_FLOAT_RECT, FLOAT_MIN_W, FLOAT_MIN_H,
+    clampFloatRect,
     type FloatRect,
 } from '../../kernel/context';
 import { useI18n } from '../../i18n';
@@ -16,8 +17,11 @@ import { charImageUrl } from '../../api/characters';
 import { builtinCoverSrc } from '../../api/personas';
 import { readPanelFreq } from './panelFreq';
 import { bucketLauncherPanels } from './launcherBuckets';
-import { readMobileFloatSpace } from '../../lib/useViewportInset';
-import { clampMobileFloatRect, MOBILE_FLOAT_MIN_W, MOBILE_FLOAT_MIN_H } from '../../lib/mobileShell';
+import { readMobileFloatSpace, useFloatBandTick } from '../../lib/useViewportInset';
+import {
+    clampMobileFloatRect, clampFloatAnchor,
+    MOBILE_FLOAT_MIN_W, MOBILE_FLOAT_MIN_H, MOBILE_PILL_SIZE,
+} from '../../lib/mobileShell';
 
 /** 按类型解析板块体(panel.type 贡献点;未注册 → 诚实占位)。 */
 export function PanelBody({ type }: { type: string }) {
@@ -354,12 +358,29 @@ function PoolSlot({ type, isMobile, docked }: { type: PanelType; isMobile: boole
     const minimized = floating && shell.floatMin.includes(type);
     /* rect 本地跟手(拖/resize 每帧只重渲本槽),pointerup 才写回 ctx —
        写回经 WbLayout 持久化段落盘。layout-effect 同步:存档/钳位改档
-       在 paint 前落位,浮出瞬间不闪默认位。 */
+       在 paint 前落位,浮出瞬间不闪默认位。
+       Display always derives from the remembered rect through the LIVE band:
+       keyboard/viewport shrinking (Android resizes-content incl.) is a
+       temporary fit that must never be persisted — when the band grows back
+       the saved geometry returns unchanged. The pill variant clamps the
+       anchor as a pill body so the capsule stays on-screen while w/h keep
+       the expanded dimensions for restore. dragRef suppresses the re-fit
+       mid-gesture — a band tick must not teleport the window under a finger. */
     const stored = shell.floatRects[type];
     const [rect, setRect] = useState<FloatRect>(() => stored ?? DEFAULT_FLOAT_RECT);
     const rectRef = useRef(rect);
     rectRef.current = rect;
-    useLayoutEffect(() => { if (stored) setRect(stored); }, [stored]);
+    const dragRef = useRef(false);
+    const bandTick = useFloatBandTick();
+    useLayoutEffect(() => {
+        if (!stored || dragRef.current) return;
+        const m = readMobileFloatSpace();
+        setRect(m
+            ? (minimized
+                ? { ...stored, ...clampFloatAnchor(stored, MOBILE_PILL_SIZE, m.sp) }
+                : clampMobileFloatRect(stored, m.sp))
+            : clampFloatRect(stored, window.innerWidth, window.innerHeight));
+    }, [stored, bandTick, minimized]);
     if (!live) return null;
 
     const zIndex = 70 + Math.min(floatIdx, 12);   // 规范稿 z 层 float 70,天花板让位 modal 85
@@ -387,6 +408,7 @@ function PoolSlot({ type, isMobile, docked }: { type: PanelType; isMobile: boole
         const s0 = space();
         const dx = e.clientX - (s0?.ox ?? 0) - rectRef.current.x;
         const dy = e.clientY - (s0?.oy ?? 0) - rectRef.current.y;
+        dragRef.current = true;
         const onMove = (ev: PointerEvent) => {
             const x = ev.clientX - (s0?.ox ?? 0) - dx;
             const y = ev.clientY - (s0?.oy ?? 0) - dy;
@@ -397,6 +419,7 @@ function PoolSlot({ type, isMobile, docked }: { type: PanelType; isMobile: boole
             })));
         };
         const onUp = () => {
+            dragRef.current = false;
             shell.setFloatRect(type, rectRef.current);
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
@@ -421,6 +444,7 @@ function PoolSlot({ type, isMobile, docked }: { type: PanelType; isMobile: boole
         const sx = e.clientX;
         const sy = e.clientY;
         let moved = 0;
+        dragRef.current = true;
         const onMove = (ev: PointerEvent) => {
             moved = Math.max(moved, Math.hypot(ev.clientX - sx, ev.clientY - sy));
             if (moved <= 6) return;
@@ -430,22 +454,24 @@ function PoolSlot({ type, isMobile, docked }: { type: PanelType; isMobile: boole
                 /* Clamp the pill as its own ~148×40 body — clamping with the
                    full window size would pin the pill inside the window's
                    reachable region and it could never hug an edge. */
-                const p = s0.clamp({ x, y, w: 148, h: 40 });
-                setRect((r) => ({ ...r, x: p.x, y: p.y }));
+                setRect((r) => ({ ...r, ...clampFloatAnchor({ x, y }, MOBILE_PILL_SIZE, s0.sp) }));
             } else {
                 setRect((r) => ({
                     ...r,
-                    x: Math.round(clampN(x, 0, Math.max(0, window.innerWidth - 148))),
-                    y: Math.round(clampN(y, 0, Math.max(0, window.innerHeight - 40))),
+                    x: Math.round(clampN(x, 0, Math.max(0, window.innerWidth - MOBILE_PILL_SIZE.w))),
+                    y: Math.round(clampN(y, 0, Math.max(0, window.innerHeight - MOBILE_PILL_SIZE.h))),
                 }));
             }
         };
         const onUp = () => {
+            dragRef.current = false;
             window.removeEventListener('pointermove', onMove);
             window.removeEventListener('pointerup', onUp);
             window.removeEventListener('pointercancel', onUp);
             if (moved <= 6) { shell.setFloatMin(type, false); return; }
-            shell.setFloatRect(type, rectRef.current);
+            /* Commit against pill bounds — the anchor lands where released
+               while the remembered window size survives for restore. */
+            shell.setFloatRect(type, rectRef.current, MOBILE_PILL_SIZE);
         };
         window.addEventListener('pointermove', onMove);
         window.addEventListener('pointerup', onUp);
@@ -460,6 +486,7 @@ function PoolSlot({ type, isMobile, docked }: { type: PanelType; isMobile: boole
     const onResizeDown = (dir: FloatResizeDir) => (e: React.PointerEvent<HTMLDivElement>) => {
         e.preventDefault();
         try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* noop */ }
+        dragRef.current = true;
         const sx = e.clientX;
         const sy = e.clientY;
         const r0 = rectRef.current;
@@ -496,6 +523,7 @@ function PoolSlot({ type, isMobile, docked }: { type: PanelType; isMobile: boole
             setRect({ x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) });
         };
         const onUp = () => {
+            dragRef.current = false;
             document.body.style.cursor = '';
             shell.setFloatRect(type, rectRef.current);
             window.removeEventListener('pointermove', onMove);
@@ -544,7 +572,25 @@ function PoolSlot({ type, isMobile, docked }: { type: PanelType; isMobile: boole
                 </div>
             )}
             {minimized && (
-                <div className="mob-pill-bar" onPointerDown={onPillDown} title={t('wb.floatRestore')}>
+                <div
+                    className="mob-pill-bar"
+                    onPointerDown={onPillDown}
+                    title={t('wb.floatRestore')}
+                    /* Pointer-only restore left keyboard users no way back:
+                       Enter/Space restores the same-rect window. */
+                    role="button"
+                    tabIndex={0}
+                    aria-label={t('wb.floatRestore')}
+                    onKeyDown={(e) => {
+                        /* The inner close button owns its own keys — only the
+                           bar itself restores. */
+                        if (e.target !== e.currentTarget) return;
+                        if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            shell.setFloatMin(type, false);
+                        }
+                    }}
+                >
                     <span className="shrink-0 text-[color:var(--fg-muted)]">
                         <Icon name={c?.icon ?? 'layout'} size={14} />
                     </span>
