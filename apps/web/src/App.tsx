@@ -45,7 +45,12 @@ import {
 import { Kernel } from './kernel/kernel';
 import { presetDocs, presetKey, setSharedDocErrorHandler, usePresetDoc } from './kernel/docStores';
 import type { PanelType } from './kernel/contributions';
-import { clampMobileFloatRect, defaultMobileFloatRect } from './lib/mobileShell';
+import {
+    clampMobileFloatRect, defaultMobileFloatRect, clampFloatAnchor,
+    MOBILE_PILL_SIZE,
+    floatMinList, withFloatMin, withAllFloatsMin, withoutFloatMin,
+    type FloatMinMap,
+} from './lib/mobileShell';
 import { readMobileFloatSpace } from './lib/useViewportInset';
 import { shellFeature } from './features/shell';
 import { chatFeature } from './features/chat';
@@ -248,9 +253,11 @@ function Shell() {
     const [panelParams, setPanelParamsMap] = useState<Record<string, unknown>>({});
     const [floatOrder, setFloatOrder] = useState<PanelType[]>([]);
     const [floatRects, setFloatRects] = useState<Record<PanelType, FloatRect>>({});
-    /* Mobile pill set (transient): floats collapsed to pills — always empty
-       on desktop, cleared on viewport flip. */
-    const [floatMin, setFloatMinArr] = useState<PanelType[]>([]);
+    /* Mobile pill sets (transient): floats collapsed to pills, scoped by the
+       WbLayout key that produced them — a real chat switch never inherits
+       another chat's pills, while wbKey resolution transitions keep them
+       (hydration-guard companion). Always empty on desktop, cleared on flip. */
+    const [floatMinMap, setFloatMinMap] = useState<FloatMinMap>({});
     const [cardappFs, setCardappFs] = useState(false);
     const [wbExpand, setWbExpand] = useState(false);
     const [launcherSearch, setLauncherSearch] = useState('');
@@ -362,6 +369,9 @@ function Shell() {
     const chat = useMemo(() => chats.find((c) => c.id === activeChat) ?? null, [chats, activeChat]);
 
     const wbKey = chat?.charDir && chat?.chatName ? `${chat.charDir}/${chat.chatName}` : null;
+    /* The pill set the CURRENT chat sees — foreign-scope entries are inert
+       until their own wbKey is active again. */
+    const floatMin = floatMinList(floatMinMap, wbKey) as PanelType[];
     const wbKeyRef = useRef(wbKey);
     const wbFirstRef = useRef(true);
     const wbLayoutRef = useRef<WbLayout>({ openTabs, activeTab, floatOrder, floatRects, expanded: wbExpand });
@@ -430,7 +440,7 @@ function Shell() {
 
     /* Pill state is a mobile-only form — clear on either flip direction so it
        never crosses (on desktop an empty set = every float reads as full). */
-    useEffect(() => { setFloatMinArr([]); }, [isMobile]);
+    useEffect(() => { setFloatMinMap({}); }, [isMobile]);
 
     /* Float geometry forks on the shell — one flag, reused everywhere:
        desktop = window-viewport clamp + 420×480 cascade; mobile = clamp to the
@@ -440,6 +450,15 @@ function Shell() {
     const clampForVp = useCallback((r: FloatRect): FloatRect => {
         const m = isMobile ? readMobileFloatSpace() : null;
         return m ? clampMobileFloatRect(r, m.sp) : clampFloatRect(r, window.innerWidth, window.innerHeight);
+    }, [isMobile]);
+    /* Anchor-only commit: fit a `size` box (the pill body) into the band and
+       keep the rect's remembered w/h — a pill dropped where only the pill
+       fits stays there, while the expanded dimensions survive for restore. */
+    const clampAnchorForVp = useCallback((r: FloatRect, size: { w: number; h: number }): FloatRect => {
+        const m = isMobile ? readMobileFloatSpace() : null;
+        if (m) return { ...r, ...clampFloatAnchor(r, size, m.sp) };
+        const p = clampFloatRect({ x: r.x, y: r.y, w: size.w, h: size.h }, window.innerWidth, window.innerHeight);
+        return { ...r, x: p.x, y: p.y };
     }, [isMobile]);
     const floatSeedRect = useCallback((n: number): FloatRect => {
         const m = isMobile ? readMobileFloatSpace() : null;
@@ -469,26 +488,12 @@ function Shell() {
         showHint(t('mob.floats.archived').replace('{n}', String(stranded.length)));
     }, [isMobile, floatOrder, showHint, t, clampForVp]);
 
-    /* Viewport shrink → clamp live float rects back into the usable area
-       (guards against archived/off-screen rects). */
-    useEffect(() => {
-        if (floatOrder.length === 0) return;
-        const onResize = () => {
-            setFloatRects((prev) => {
-                let dirty = false;
-                const next = { ...prev };
-                for (const tp of floatOrder) {
-                    const r = next[tp];
-                    if (!r) continue;
-                    const c = clampForVp(r);
-                    if (c.x !== r.x || c.y !== r.y || c.w !== r.w || c.h !== r.h) { next[tp] = c; dirty = true; }
-                }
-                return dirty ? next : prev;
-            });
-        };
-        window.addEventListener('resize', onResize);
-        return () => window.removeEventListener('resize', onResize);
-    }, [floatOrder, clampForVp]);
+    /* Viewport/band changes never rewrite remembered float geometry — the
+       PoolSlot re-fits its DISPLAY rect on every band tick instead
+       (useFloatBandTick). A keyboard-driven layout resize (Android
+       resizes-content shrinks innerHeight, positive-inset or not) is thus a
+       temporary fit, not a permanent shrink of the saved rect; user commits
+       (drag/resize/dock) still clamp at write time via setFloatRect. */
 
     const refreshChats = useCallback(async () => {
         try {
@@ -995,7 +1000,7 @@ function Shell() {
             if (floatOrder.includes(type)) {
                 /* Panel already floating → recall: bring it to front and lift
                    the pill state too; never push it back into the rail. */
-                setFloatMinArr((prev) => prev.filter((x) => x !== type));
+                setFloatMinMap((prev) => withoutFloatMin(prev, type));
                 setFloatOrder((prev) => [...prev.filter((x) => x !== type), type]);
             } else {
                 setOpenTabs((prev) => (prev.includes(type) ? prev : [...prev, type]));
@@ -1105,7 +1110,7 @@ function Shell() {
             markWbDirty();
             setCardappFs(false);
             setFloatRects((prev) => (prev[type] ? prev : { ...prev, [type]: floatSeedRect(floatOrder.length) }));
-            setFloatMinArr((prev) => prev.filter((x) => x !== type));
+            setFloatMinMap((prev) => withoutFloatMin(prev, type));
             setFloatOrder((prev) => [...prev.filter((x) => x !== type), type]);
             const next = openTabs.filter((x) => x !== type);
             if (next.length !== openTabs.length) {
@@ -1120,7 +1125,7 @@ function Shell() {
         },
         dockPanel: (type) => {
             markWbDirty();
-            setFloatMinArr((prev) => prev.filter((x) => x !== type));
+            setFloatMinMap((prev) => withoutFloatMin(prev, type));
             setFloatOrder((prev) => prev.filter((x) => x !== type));
             setOpenTabs((prev) => (prev.includes(type) ? prev : [...prev, type]));
             setActiveTab(type);
@@ -1133,7 +1138,7 @@ function Shell() {
         closeFloat: (type) => {
             markWbDirty();
             /* 矩形记忆(floatRects[type])刻意不抹 —— 重浮回原位。 */
-            setFloatMinArr((prev) => prev.filter((x) => x !== type));
+            setFloatMinMap((prev) => withoutFloatMin(prev, type));
             setFloatOrder((prev) => prev.filter((x) => x !== type));
         },
         floatToFront: (type) => {
@@ -1141,31 +1146,32 @@ function Shell() {
             setFloatOrder((prev) => (prev[prev.length - 1] === type ? prev : [...prev.filter((x) => x !== type), type]));
         },
         floatOrder, floatRects,
-        setFloatRect: (type, r) => {
+        /* fit bounds override: commits may declare the body they clamp against
+           (pill drags pass MOBILE_PILL_SIZE — the anchor lands where released
+           while the remembered window size is preserved for restore). */
+        setFloatRect: (type, r, fit) => {
             markWbDirty();
             setFloatRects((prev) => ({
                 ...prev,
-                [type]: clampForVp(r),
+                [type]: fit ? clampAnchorForVp(r, fit) : clampForVp(r),
             }));
         },
         floatMin,
         setFloatMin: (type, minimized) => {
             markWbDirty();
             /* Re-clamp the position in both directions: pill clamps its anchor
-               as a 148×40 pill body — still tappable after the keyboard shrinks
-               the band; restore clamps the full rect — the window lands back
+               as a pill body — still tappable after the keyboard shrinks the
+               band; restore clamps the full rect — the window lands back
                in-band after the keyboard closes / the shell flips. Size is
                untouched (the pill's anchor move becomes the restored window's
                new spot). */
             setFloatRects((prev) => {
                 const r = prev[type];
                 if (!r) return prev;
-                const c = minimized ? clampForVp({ ...r, w: 148, h: 40 }) : clampForVp(r);
+                const c = minimized ? clampAnchorForVp(r, MOBILE_PILL_SIZE) : clampForVp(r);
                 return { ...prev, [type]: { ...r, x: c.x, y: c.y, ...(minimized ? {} : { w: c.w, h: c.h }) } };
             });
-            setFloatMinArr((prev) => (minimized
-                ? (prev.includes(type) ? prev : [...prev, type])
-                : prev.filter((x) => x !== type)));
+            setFloatMinMap((prev) => withFloatMin(prev, wbKeyRef.current, type, minimized));
         },
         minimizeAllFloats: () => {
             markWbDirty();
@@ -1174,16 +1180,11 @@ function Shell() {
                 for (const tp of floatOrder) {
                     const r = next[tp];
                     if (!r) continue;
-                    const c = clampForVp({ ...r, w: 148, h: 40 });
-                    next[tp] = { ...r, x: c.x, y: c.y };
+                    next[tp] = { ...r, ...clampAnchorForVp(r, MOBILE_PILL_SIZE) };
                 }
                 return next;
             });
-            setFloatMinArr((prev) => (
-                prev.length === floatOrder.length && floatOrder.every((tp) => prev.includes(tp))
-                    ? prev
-                    : [...floatOrder]
-            ));
+            setFloatMinMap((prev) => withAllFloatsMin(prev, wbKeyRef.current, floatOrder));
         },
         cardappFs, setCardappFs,
         wbExpand,
@@ -1196,7 +1197,7 @@ function Shell() {
             if (floatOrder.length) {
                 setOpenTabs((prev) => [...prev, ...floatOrder.filter((tp) => !prev.includes(tp))]);
                 setFloatOrder([]);
-                setFloatMinArr([]);
+                setFloatMinMap({});
             }
             setWorkbenchOpen(false);
             setSheetSnap('closed');
@@ -1242,7 +1243,7 @@ function Shell() {
     }), [
         view, railTab, chats, chat, activeChat, charDir, gotoView, pickPersona, sidebarOpen, workbenchOpen,
         openTabs, activeTab, floatOrder, floatRects, floatMin, cardappFs, wbExpand, launcherSearch, panelParams,
-        showHint, serverStatus, live, onNewChat, onRenameChat, onDeleteChat, onTogglePin, openPanel, refreshChats, clampForVp, floatSeedRect,
+        showHint, serverStatus, live, onNewChat, onRenameChat, onDeleteChat, onTogglePin, openPanel, refreshChats, clampForVp, clampAnchorForVp, floatSeedRect,
         markWbDirty, markWbSwitch,
         cards, cardsMock, refreshCards, importDrafts, queueImport, dismissImportDraft,
         currentUser, refreshCurrentUser, personas, refreshPersonas, persona,
