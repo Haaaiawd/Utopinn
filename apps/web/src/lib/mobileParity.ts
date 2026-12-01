@@ -71,7 +71,7 @@ export const MOBILE_PARITY: readonly ParityFork[] = [
         sites: ['const m = isMobile ? readMobileFloatSpace() : null'],
         kind: 'behavior',
         mobile: 'Float rects clamp to/seed from the .mobile-shell usable band (safe-area + composer-aware); desktop keeps window-viewport clamp + cascade',
-        why: 'The fixed-position containing block on mobile is the phone shell, not the window — geometry must be measured in its coordinate space. One flagged read feeds clamp, seed, hydration and flip re-clamp.',
+        why: 'The fixed-position containing block on mobile is the phone shell, not the window — geometry must be measured in its coordinate space. The same read line is shared by the clamp, anchor-clamp (pill bounds) and seed helpers, so it legitimately flags once per call site.',
     },
     {
         id: 'panel.open-sheet-snap',

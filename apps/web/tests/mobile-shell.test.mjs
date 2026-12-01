@@ -19,9 +19,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
     computeKeyboardInset, resolveSheetSnap, sheetDragHeight, capMenuAbove,
-    clampMobileFloatRect, defaultMobileFloatRect,
+    clampMobileFloatRect, defaultMobileFloatRect, clampFloatAnchor,
     KEYBOARD_MIN_INSET, SHEET_FLICK_V, SHEET_SNAP_HALF, SHEET_SNAP_FULL,
     MOBILE_FLOAT_MIN_W, MOBILE_FLOAT_MIN_H, MOBILE_FLOAT_MARGIN,
+    MOBILE_PILL_SIZE, MOBILE_PILL_W, MOBILE_PILL_H,
+    floatMinList, withFloatMin, withAllFloatsMin, withoutFloatMin,
+    focusInsideFloat, isEditableField, resolveKbdFloatAction,
 } from '../src/lib/mobileShell.ts';
 
 test('computeKeyboardInset — iOS 键盘:layout 不缩,vv 缩出全键盘高', () => {
@@ -178,4 +181,112 @@ test('defaultMobileFloatRect — 430-wide shell keeps the same ratio + margin', 
     assert.equal(r.x, 430 - r.w - MOBILE_FLOAT_MARGIN);
     assert.equal(r.y, 59 + MOBILE_FLOAT_MARGIN, 'below the Dynamic Island + margin');
     assert.ok(r.w >= MOBILE_FLOAT_MIN_W && r.h >= MOBILE_FLOAT_MIN_H, 'not below min bounds');
+});
+
+/* ── Review remediation: pill geometry / chat-scoped pill state / keyboard
+      focus discrimination. These execute the real state+geometry functions,
+      not source-text assertions. ── */
+
+test('clampFloatAnchor — pill drop lands where released, expanded size preserved', () => {
+    /* The review case: 390-wide shell, a 260px-wide window minimized to a
+       pill, dragged to x=180. The pill body (148) fits at 180 — clamping the
+       full window would snap it back to 130 (390−260). */
+    const r = { x: 180, y: 200, w: 260, h: 380 };
+    const a = clampFloatAnchor(r, MOBILE_PILL_SIZE, SP390);
+    assert.equal(a.x, 180, 'pill-sized clamp keeps the drop anchor');
+    assert.equal(a.y, 200);
+    /* Control: full-window clamp of the same anchor moves it. */
+    assert.equal(clampMobileFloatRect(r, SP390).x, 130, 'full clamp would snap the pill back — the bug');
+    /* Past the band edge the pill still clamps as a pill body. */
+    const a2 = clampFloatAnchor({ x: 380, y: 800 }, MOBILE_PILL_SIZE, SP390);
+    assert.equal(a2.x, SP390.w - SP390.right - MOBILE_PILL_W);
+    assert.equal(a2.y, SP390.bottom - MOBILE_PILL_H);
+});
+
+test('clampFloatAnchor — keyboard-shrunk band keeps the pill tappable', () => {
+    /* iOS keyboard band (composer lifted ~291px): the remembered anchor may
+       sit under the keyboard — the pill clamps into the reduced band. */
+    const sp = { ...SP390, bottom: 465 };
+    const a = clampFloatAnchor({ x: 118, y: 700 }, MOBILE_PILL_SIZE, sp);
+    assert.equal(a.y, 465 - MOBILE_PILL_H, 'anchor lifts above the keyboard band');
+    assert.equal(a.x, 118);
+});
+
+test('floatMinMap — pill state is scoped per chat layout, never leaks', () => {
+    let m = {};
+    /* Minimize in chat A → the pill is visible under A's key only. */
+    m = withFloatMin(m, 'cardA/chat1', 'cardapp', true);
+    assert.deepEqual(floatMinList(m, 'cardA/chat1'), ['cardapp']);
+    /* Chat B reads an empty set — the leak case from review. */
+    assert.deepEqual(floatMinList(m, 'cardB/chat2'), []);
+    /* B minimizes its own float: scopes stay independent. */
+    m = withFloatMin(m, 'cardB/chat2', 'cardapp', true);
+    assert.deepEqual(floatMinList(m, 'cardB/chat2'), ['cardapp']);
+    assert.deepEqual(floatMinList(m, 'cardA/chat1'), ['cardapp'], 'A keeps its own pill set');
+    /* Restore in A only clears A's entry. */
+    m = withFloatMin(m, 'cardA/chat1', 'cardapp', false);
+    assert.deepEqual(floatMinList(m, 'cardA/chat1'), []);
+    assert.deepEqual(floatMinList(m, 'cardB/chat2'), ['cardapp']);
+    /* Unresolved layout (null key) uses the '' bucket — never a real key. */
+    assert.deepEqual(floatMinList(m, null), []);
+    m = withFloatMin(m, null, 'cardapp', true);
+    assert.deepEqual(floatMinList(m, null), ['cardapp']);
+    assert.deepEqual(floatMinList(m, 'cardB/chat2'), ['cardapp'], 'unresolved bucket cannot leak into a chat');
+});
+
+test('withAllFloatsMin / withoutFloatMin — bulk collapse and type removal', () => {
+    let m = withAllFloatsMin({}, 'cardA/chat1', ['cardapp', 'world']);
+    assert.deepEqual(floatMinList(m, 'cardA/chat1').sort(), ['cardapp', 'world']);
+    /* Same call twice → same map (no churn). */
+    assert.equal(withAllFloatsMin(m, 'cardA/chat1', ['cardapp', 'world']), m);
+    /* Dock/close removes the type from every scope; empty keys drop. */
+    m = withFloatMin(m, 'cardB/chat2', 'world', true);
+    m = withoutFloatMin(m, 'world');
+    assert.deepEqual(floatMinList(m, 'cardA/chat1'), ['cardapp']);
+    assert.deepEqual(floatMinList(m, 'cardB/chat2'), []);
+    assert.deepEqual(m, { 'cardA/chat1': ['cardapp'] }, 'dead scopes are collected');
+    m = withoutFloatMin(m, 'cardapp');
+    assert.deepEqual(m, {});
+});
+
+/* Minimal Element stub for the focus classifiers — matches the single
+   `closest(selector)` call the functions make. */
+const el = (map) => ({ closest: (sel) => map[sel] ?? null });
+const FLOAT_SEL = '.floating-win';
+const EDIT_SEL = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+
+test('focusInsideFloat — iframe element inside the float counts, other nodes do not', () => {
+    /* document.activeElement === the iframe when an in-iframe field is
+       focused — the iframe is a descendant of .floating-win. */
+    const iframeInFloat = el({ [FLOAT_SEL]: { tag: 'DIV' } });
+    assert.equal(focusInsideFloat(iframeInFloat), true);
+    const composerTa = el({ [FLOAT_SEL]: null, [EDIT_SEL]: { tag: 'TEXTAREA' } });
+    assert.equal(focusInsideFloat(composerTa), false);
+    assert.equal(focusInsideFloat(null), false);
+    assert.equal(focusInsideFloat(undefined), false);
+    assert.equal(focusInsideFloat({}), false, 'non-element focus targets are safe');
+});
+
+test('isEditableField — inputs/contenteditable match, chrome and iframes do not', () => {
+    assert.equal(isEditableField(el({ [EDIT_SEL]: { tag: 'TEXTAREA' } })), true);
+    assert.equal(isEditableField(el({ [EDIT_SEL]: { tag: 'INPUT' } })), true);
+    /* The CardApp iframe element itself is NOT editable → taps inside the
+       float never fire the yield rule. */
+    assert.equal(isEditableField(el({ [EDIT_SEL]: null })), false);
+    assert.equal(isEditableField(null), false);
+});
+
+test('resolveKbdFloatAction — keyboard yields only when the float does not own the field', () => {
+    const iframeInFloat = el({ [FLOAT_SEL]: { tag: 'DIV' } });
+    const composerTa = el({ [FLOAT_SEL]: null, [EDIT_SEL]: { tag: 'TEXTAREA' } });
+    /* No positive inset (Android resizes-content) → no action at all; the
+       focusin path covers that platform. */
+    assert.equal(resolveKbdFloatAction(0, composerTa), 'none');
+    assert.equal(resolveKbdFloatAction(0, iframeInFloat), 'none');
+    /* iOS inset + the float's own iframe focused → keep it visible. */
+    assert.equal(resolveKbdFloatAction(291, iframeInFloat), 'keep');
+    /* iOS inset + composer/body focus → floats yield to pills. */
+    assert.equal(resolveKbdFloatAction(291, composerTa), 'minimize');
+    assert.equal(resolveKbdFloatAction(291, el({})), 'minimize', 'unidentifiable focus (body) still yields');
+    assert.equal(resolveKbdFloatAction(291, null), 'minimize');
 });
