@@ -547,7 +547,7 @@ test('TH regex 写共享 PNG:replaceTavernRegexes → 私有 copy 承接脚本,�
     });
 });
 
-test('CardApp 资产指纹:共享源独立缓存根分目录;新指纹重解包+GC,私有面板资产零误伤', () => {
+test('CardApp 资产指纹:共享源独立缓存根分目录;新指纹重解包+GC,私有面板资产零误伤', async () => {
     const { dirs } = makeTmpDirs();
     const mkCard = (html) => ({
         data: {
@@ -571,8 +571,8 @@ test('CardApp 资产指纹:共享源独立缓存根分目录;新指纹重解包+
     fs.writeFileSync(path.join(privDir, 'panel.html'), 'private panel');
     const before = fs.readdirSync(dirs.cardApps);
 
-    assert.equal(ensureCardAppAssets(mkCard('<html>v1</html>'), dirs, 'Atlas', k1), true);
-    assert.equal(ensureCardAppAssets(mkCard('<html>v2</html>'), dirs, 'Atlas', k2), true);
+    assert.equal(await ensureCardAppAssets(mkCard('<html>v1</html>'), dirs, 'Atlas', k1), true);
+    assert.equal(await ensureCardAppAssets(mkCard('<html>v2</html>'), dirs, 'Atlas', k2), true);
     const dir2 = cardAppAssetDir(dirs, 'Atlas', k2);
     assert.equal(fs.readFileSync(path.join(dir2, 'index.html'), 'utf8'), '<html>v2</html>');
     assert.equal(fs.existsSync(dir1), false, 'stale shared fingerprint dir GC-ed');

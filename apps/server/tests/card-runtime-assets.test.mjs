@@ -24,6 +24,7 @@ let ROOT;
 let DIRECTORIES;
 let BASE;
 let server;
+let CURRENT_USER;
 
 function cardJson(cardApp) {
     return JSON.stringify({
@@ -102,6 +103,15 @@ test.before(async () => {
         enabled: true, entry: '../escape.js',
     }));
 
+    // The mounts route lazily imports users.js for the quota reservation —
+    // its module graph reads config at load time, so the path must exist
+    // before the first mount request, and checkUserStorageQuota needs an
+    // initialized node-persist for admin settings.
+    const { setConfigFilePath } = await import('../src/util.js');
+    setConfigFilePath(path.resolve(import.meta.dirname, '..', 'default', 'config.yaml'));
+    const { default: storage } = await import('node-persist');
+    await storage.init({ dir: path.join(ROOT, '_storage'), ttl: false, expiredInterval: 0 });
+
     const app = express();
     app.locals.cardRuntimeFetch = async (url) => ({
         ok: true, status: 200,
@@ -110,8 +120,10 @@ test.before(async () => {
     });
     app.use(express.json());
     // Admin surface behaves as if requireLogin+setUserData ran upstream.
+    // CURRENT_USER is mutable so quota tests can swap the profile/dirs.
+    CURRENT_USER = { profile: { handle: HANDLE }, directories: DIRECTORIES };
     app.use((request, response, next) => {
-        request.user = { profile: { handle: HANDLE }, directories: DIRECTORIES };
+        request.user = CURRENT_USER;
         next();
     });
     app.use('/api/card-runtime', cardRuntimeApiRouter);
@@ -393,4 +405,96 @@ test('mounts list + revoke are owner-scoped', async () => {
 
     const gone = await fetch(`${BASE}/card-runtime/m/${id}/`);
     assert.equal(gone.status, 404);
+});
+
+// ---------- quota reservation on lazy extraction (PR #81 review) ----------
+
+test('quota reservation: just below / exactly / above decoded size; rejection leaves no partial tree', async () => {
+    const { ensureCardAppAssets, CardRuntimeError } = await import('../src/card-runtime/mounts.js');
+    const card = JSON.parse(cardJson({
+        enabled: true,
+        entry: 'index.js',
+        files: {
+            'index.js': 'x'.repeat(500),
+            'a.bin': 'data:application/octet-stream;base64,' + Buffer.alloc(1000, 7).toString('base64'),
+        },
+    }));
+    const decoded = 1500;
+    const quota = 2000;
+    const mkDirs = (n) => ({ cardApps: path.join(ROOT, `q-${n}`) });
+    const reserve = (usage) => async (bytes) =>
+        (usage + bytes > quota ? { usageBytes: usage, quotaBytes: quota, message: 'Storage quota exceeded.' } : null);
+
+    // just below: 499 + 1500 = 1999 ≤ 2000 → allowed; the reservation unit
+    // must be the DECODED byte count, not the base64 payload length.
+    let captured = -1;
+    const dirs1 = mkDirs('below');
+    assert.equal(await ensureCardAppAssets(card, dirs1, 'q-below', 'q-below', {
+        checkQuota: async (bytes) => { captured = bytes; return reserve(499)(bytes); },
+    }), true);
+    assert.equal(captured, decoded, 'reservation is the decoded tree size');
+    assert.equal(fs.statSync(path.join(dirs1.cardApps, 'q-below', 'a.bin')).size, 1000);
+
+    // exactly enough: 500 + 1500 = 2000 → allowed
+    const dirs2 = mkDirs('exact');
+    assert.equal(await ensureCardAppAssets(card, dirs2, 'q-exact', 'q-exact', { checkQuota: reserve(500) }), true);
+
+    // above: 501 + 1500 > 2000 → explicit 413, zero bytes on disk
+    const dirs3 = mkDirs('above');
+    await assert.rejects(
+        () => ensureCardAppAssets(card, dirs3, 'q-above', 'q-above', { checkQuota: reserve(501) }),
+        (e) => e instanceof CardRuntimeError && e.status === 413 && e.code === 'quota_exceeded',
+    );
+    assert.ok(!fs.existsSync(path.join(dirs3.cardApps, 'q-above')), 'rejected extraction leaves no asset dir');
+    const residue = fs.existsSync(dirs3.cardApps)
+        ? fs.readdirSync(dirs3.cardApps).filter(n => n.includes('extract-')) : [];
+    assert.deepEqual(residue, [], 'no .extract-* staging residue after rejection');
+});
+
+test('mount route: over-quota account gets 413 + no card-apps tree; success lands decoded bytes under the account root', async () => {
+    const quotaDirs = {
+        root: path.join(ROOT, 'quser-root'),
+        characters: path.join(ROOT, 'quser-root', 'characters'),
+        cardApps: path.join(ROOT, 'quser-root', 'card-apps'),
+    };
+    fs.mkdirSync(quotaDirs.characters, { recursive: true });
+    const embedded = {
+        enabled: true,
+        entry: 'index.js',
+        files: { 'index.js': 'x'.repeat(400), 'extra.bin': 'data:application/octet-stream;base64,' + Buffer.alloc(600, 3).toString('base64') },
+    };
+    fs.writeFileSync(path.join(quotaDirs.characters, 'q-card.json'), cardJson(embedded));
+    const decodedBytes = 1000;
+
+    const rootSize = (dir) => {
+        let t = 0; const s = [dir];
+        while (s.length) {
+            const c = s.pop();
+            if (!fs.existsSync(c)) continue;
+            for (const e of fs.readdirSync(c, { withFileTypes: true })) {
+                const f = path.join(c, e.name);
+                if (e.isDirectory()) s.push(f); else if (e.isFile()) t += fs.statSync(f).size;
+            }
+        }
+        return t;
+    };
+
+    try {
+        // over quota: 1-byte allowance → 413, nothing materialized
+        CURRENT_USER = { profile: { handle: 'quser', admin: false, storageQuotaBytes: 1 }, directories: quotaDirs };
+        const denied = await mount('q-card');
+        assert.equal(denied.status, 413, JSON.stringify(denied.body));
+        assert.ok(denied.body?.error, 'explicit quota error payload');
+        assert.ok(!fs.existsSync(path.join(quotaDirs.cardApps, 'q-card')), 'no partial tree on 413');
+
+        // enough quota: lands and the account root grows by the decoded size
+        CURRENT_USER = { profile: { handle: 'quser', admin: false, storageQuotaBytes: 1_000_000 }, directories: quotaDirs };
+        const before = rootSize(quotaDirs.root);
+        const ok = await mount('q-card');
+        assert.equal(ok.status, 201, JSON.stringify(ok.body));
+        assert.ok(fs.existsSync(path.join(quotaDirs.cardApps, 'q-card', 'index.js')));
+        assert.equal(rootSize(quotaDirs.root) - before, decodedBytes, 'account usage grew by exactly the decoded tree');
+    } finally {
+        CURRENT_USER = { profile: { handle: HANDLE }, directories: DIRECTORIES };
+    }
 });

@@ -109,12 +109,19 @@ cardRuntimeApiRouter.post('/mounts', async (request, response) => {
             });
             return response.status(201).json(bundle);
         }
+        // Embedded card_app.files materialize user-owned bytes with no
+        // request body — reserve their decoded size against the account
+        // quota first (fresh usage so back-to-back mounts can't overshoot).
+        // users.js is imported lazily: its module graph reads config at load
+        // time, and this router is unit-tested without a config file.
+        const { checkUserStorageQuota } = await import('../users.js');
         const record = await createMount({
             handle: request.user?.profile?.handle || '',
             directories: request.user.directories,
             charId,
             ttlMs: request.body?.ttlMs,
             chatName: request.body?.chatName,
+            checkQuota: (bytes) => checkUserStorageQuota(request.user, bytes, { fresh: true }),
         });
         const bundle = publicMount(record);
         bundle.csp = buildCardRuntimeCsp({

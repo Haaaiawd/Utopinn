@@ -118,13 +118,27 @@ export function sharedAssetKey(source) {
  * Mirrors endpoints/card-app.js extractCardAppFiles semantics but leaves the
  * caller's card object untouched and only runs when there is nothing on disk —
  * files on disk are authoritative once Studio/user edits exist.
+ *
+ * Quota posture: extraction writes user-owned bytes without a request body,
+ * so the caller hands in `checkQuota` (checkUserStorageQuota with
+ * { fresh: true } — the same accounting the seed pool pass uses) and this
+ * function reserves the total DECODED size before any file lands. A violation
+ * throws CardRuntimeError(413) and nothing is written; writes stage into a
+ * sibling directory and publish by rename, so a mid-write failure also never
+ * leaves a partial asset tree (the skip-on-exists rule would preserve one
+ * forever).
  * @param {object} card parsed card JSON
  * @param {object} directories
  * @param {string} charId
  * @param {string} [assetKey] extraction key (shared mounts: fingerprinted)
- * @returns {boolean} whether assets are present afterwards
+ * @param {object} [options]
+ * @param {(bytes: number) => Promise<{usageBytes:number, quotaBytes:number, message:string}|null>} [options.checkQuota]
+ *   Pre-write reservation — resolves to a violation descriptor when the
+ *   decoded tree does not fit; absent = no accounting (unit tests).
+ * @returns {Promise<boolean>} whether assets are present afterwards
+ * @throws {CardRuntimeError} 413 quota_exceeded when the reservation fails
  */
-export function ensureCardAppAssets(card, directories, charId, assetKey = charId) {
+export async function ensureCardAppAssets(card, directories, charId, assetKey = charId, { checkQuota = null } = {}) {
     const assetDir = cardAppAssetDir(directories, charId, assetKey);
     if (fs.existsSync(assetDir) && fs.readdirSync(assetDir).some(e => e !== '.git')) {
         return true;
@@ -149,21 +163,71 @@ export function ensureCardAppAssets(card, directories, charId, assetKey = charId
     if (!files || typeof files !== 'object') {
         return false;
     }
-    let wrote = 0;
+    // Plan first, write second: the decoded byte total is the reservation
+    // unit — data: URLs decode to their binary payload, text to utf8 bytes.
+    const plan = [];
+    let decodedBytes = 0;
     for (const [filePath, content] of Object.entries(files)) {
         if (typeof content !== 'string' || !isSafeRelativePath(filePath)) {
             console.warn(`[card-runtime] Skipping unsafe/empty card_app file: ${filePath}`);
             continue;
         }
         const normalized = filePath.replace(/\\/g, '/');
-        const resolved = resolvePathWithinParent(assetDir, normalized);
-        if (!resolved) continue;
-        fs.mkdirSync(path.dirname(resolved), { recursive: true });
+        // `.git` is never servable (resolveAssetPath rejects it) and would
+        // collide with a carried Studio repo at publish time.
+        if (normalized.split('/').some(seg => seg === '.git')) continue;
+        if (!resolvePathWithinParent(assetDir, normalized)) continue;
         const base64 = content.match(/^data:[^;]+;base64,(.+)$/s);
-        fs.writeFileSync(resolved, base64 ? Buffer.from(base64[1], 'base64') : content, 'utf8');
-        wrote++;
+        const data = base64 ? Buffer.from(base64[1], 'base64') : content;
+        decodedBytes += base64 ? data.length : Buffer.byteLength(data, 'utf8');
+        plan.push({ normalized, data });
     }
-    return wrote > 0 || (fs.existsSync(assetDir) && fs.readdirSync(assetDir).length > 0);
+    if (plan.length === 0) {
+        return false;
+    }
+    if (checkQuota) {
+        const violation = await checkQuota(decodedBytes);
+        if (violation) {
+            throw new CardRuntimeError(413, 'quota_exceeded', violation.message, {
+                usageBytes: violation.usageBytes,
+                quotaBytes: violation.quotaBytes,
+                decodedBytes,
+            });
+        }
+    }
+    const staging = `${assetDir}.extract-${crypto.randomBytes(6).toString('hex')}`;
+    let carriedGit = null;
+    try {
+        for (const { normalized, data } of plan) {
+            const target = path.join(staging, normalized);
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            fs.writeFileSync(target, data, typeof data === 'string' ? 'utf8' : undefined);
+        }
+        fs.mkdirSync(path.dirname(assetDir), { recursive: true });
+        // An existing assetDir is the empty/.git-only shell the early return
+        // cleared — carry .git (Studio history is user data) into the staged
+        // tree, then let the staged tree claim the name atomically.
+        if (fs.existsSync(assetDir)) {
+            for (const entry of fs.readdirSync(assetDir)) {
+                fs.renameSync(path.join(assetDir, entry), path.join(staging, entry));
+                if (entry === '.git') carriedGit = path.join(staging, entry);
+            }
+            fs.rmdirSync(assetDir);
+        }
+        fs.renameSync(staging, assetDir);
+    } catch (error) {
+        // Publish failed — restore a carried .git before sweeping staging so
+        // an extraction failure can never destroy Studio history either.
+        if (carriedGit) {
+            try {
+                fs.mkdirSync(assetDir, { recursive: true });
+                fs.renameSync(carriedGit, path.join(assetDir, '.git'));
+            } catch { }
+        }
+        fs.rmSync(staging, { recursive: true, force: true });
+        throw error;
+    }
+    return true;
 }
 
 /**
@@ -197,10 +261,12 @@ export function entryFileExists(mount) {
  * @param {object} opts.directories user directory snapshot
  * @param {string} opts.charId character id (avatar basename)
  * @param {number} [opts.ttlMs] sliding idle TTL, clamped to [5min, 24h]
+ * @param {(bytes:number)=>Promise<object|null>} [opts.checkQuota] lazy-extraction
+ *   reservation — see ensureCardAppAssets; the mounts route always supplies it
  * @returns {Promise<MountRecord>}
  * @throws {CardRuntimeError}
  */
-export async function createMount({ handle, directories, charId, ttlMs, chatName }) {
+export async function createMount({ handle, directories, charId, ttlMs, chatName, checkQuota }) {
     const cleanId = sanitize(String(charId ?? '').trim());
     if (!cleanId) throw new CardRuntimeError(400, 'bad_char_id', 'charId is required');
 
@@ -234,7 +300,7 @@ export async function createMount({ handle, directories, charId, ttlMs, chatName
     if (!manifest.enabled) {
         throw new CardRuntimeError(409, 'card_app_disabled', `card_app is disabled for ${cleanId}`);
     }
-    if (!ensureCardAppAssets(card, directories, cleanId, assetKey)) {
+    if (!await ensureCardAppAssets(card, directories, cleanId, assetKey, { checkQuota })) {
         throw new CardRuntimeError(404, 'card_app_assets_missing', `No card_app assets on disk for ${cleanId} and the card embeds none`);
     }
 
