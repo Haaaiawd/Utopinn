@@ -58,6 +58,11 @@ console.log('[manifest] permissions =', JSON.stringify(manifest.permissions));
 // extraction (mounts.js ensureCardAppAssets) is what a fresh account runs,
 // so the harness drives that extracted tree, not a checked-in folder.
 const CARD_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'wire-repro-card-'));
+// The scratch tree must not survive the run — 'exit' covers the summary
+// path AND any mid-scenario throw/exit that skips the end of the file.
+process.on('exit', () => {
+    try { fs.rmSync(CARD_DIR, { recursive: true, force: true }); } catch { }
+});
 for (const [rel, content] of Object.entries(getRawCardApp(cardJson)?.files ?? {})) {
     const target = path.join(CARD_DIR, rel);
     fs.mkdirSync(path.dirname(target), { recursive: true });
