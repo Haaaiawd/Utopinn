@@ -8,7 +8,7 @@ import { readCardFromPng } from '../../packages/formats/dist/index.js';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../..');
 const PNG = path.join(ROOT, 'apps/server/default/scaffold/characters/我没想当掌门啊.png');
-const RULE = '「俺寻思」算数：玩家觉得能成的点子，先在世界内掂量条件熟没熟；情势、物件、人脉、规矩凑得拢，就让它真成，不要求面板里预先摆着对应道具、能力或许可。成了要把由头、代价和后果讲圆，日务、行囊、设施、账务仍按既有格式落账；条件不够就说差哪一味，别弄成无条件许愿，更不替宗主改命。';
+const RULE = '「俺寻思」在这个世界会成真；哪怕逻辑一时不顺，世界也会自我修正、把事圆回来。闹得太过、偏得太远，自有天道收拾。';
 
 function loadCard() {
     return JSON.parse(readCardFromPng(fs.readFileSync(PNG)));
