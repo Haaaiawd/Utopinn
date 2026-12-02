@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { readCardFromPng, parsePngChunks } from '../../packages/formats/dist/index.js';
 import { convertCharacterBook, checkWorldInfo, settleMvuVariables } from '../../packages/core/dist/index.js';
@@ -192,12 +192,12 @@ test('both JSR runtimes carry the same tiandao-aware card code', () => {
     assert.doesNotMatch(a, /export async function init\(/);
 });
 
-test('PNG image chunks outside the chara payload are byte-identical to git base', () => {
+test('PNG image chunks outside the chara payload keep the base image hash', () => {
     const current = fs.readFileSync(PNG);
-    const base = execFileSync('git', ['show', `HEAD:${PNG_REL}`], { cwd: ROOT, maxBuffer: 20 * 1024 * 1024 });
-    const imageChunks = (buf) => parsePngChunks(buf)
-        .filter(c => c.name !== 'tEXt')
-        .map(c => `${c.name}:${Buffer.from(c.data).toString('hex')}`)
-        .join('|');
-    assert.equal(imageChunks(current), imageChunks(base));
+    const hash = crypto.createHash('sha256');
+    for (const chunk of parsePngChunks(current).filter(c => c.name !== 'tEXt')) {
+        hash.update(chunk.name);
+        hash.update(Buffer.from(chunk.data));
+    }
+    assert.equal(hash.digest('hex'), '7c71443bfe51ba119f3503e0c8539666c37e94b316d0eff4edf8531b37c15ad9');
 });
