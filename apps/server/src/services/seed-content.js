@@ -362,6 +362,50 @@ function inventoryMatches(declared, inv) {
     return true;
 }
 
+/** Exact byte provenance for a single payload file. */
+function fileMatchesFingerprint(buf, fingerprint) {
+    return !!fingerprint
+        && buf.length === Number(fingerprint.bytes)
+        && crypto.createHash('sha256').update(buf).digest('hex') === fingerprint.sha256;
+}
+
+/** Atomic same-directory file publish used by payload migration. */
+async function replaceFileAtomic(destination, bytes) {
+    const staging = path.join(
+        path.dirname(destination),
+        `.seed-migrate-${path.basename(destination)}-${crypto.randomBytes(6).toString('hex')}`,
+    );
+    try {
+        await fs.promises.writeFile(staging, bytes, { flag: 'wx' });
+        setPermissionsSync(staging);
+        await fs.promises.rename(staging, destination);
+    } finally {
+        await fs.promises.rm(staging, { force: true }).catch(() => {});
+    }
+}
+
+/**
+ * Replace a pool payload that is byte-proven to be an unchanged earlier
+ * release file. The old bytes are copied into `_retired/` first; the target
+ * itself is swapped by rename, so a crash cannot leave a half-written JSON
+ * book behind and no account file is ever opened for writing.
+ */
+async function migrateSeedPayloadFile(seedRoot, rel, targetFile, sourceFile, report) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const backup = path.join(seedRoot, SEED_RETIRED_DIRNAME, stamp, rel);
+    try {
+        const sourceBytes = await fs.promises.readFile(sourceFile);
+        await fs.promises.mkdir(path.dirname(backup), { recursive: true });
+        await fs.promises.copyFile(targetFile, backup);
+        await replaceFileAtomic(targetFile, sourceBytes);
+        report.migrated.push({ entry: rel, backedUpTo: path.relative(seedRoot, backup) });
+        return true;
+    } catch (error) {
+        report.errors.push({ source: targetFile, error });
+        return false;
+    }
+}
+
 /**
  * What the starter card itself would extract for `card-apps/<name>` —
  * the embedded `card_app.files` decoded the same way
@@ -438,10 +482,10 @@ async function quarantineSeedEntry(seedRoot, rel, entryDir, report) {
  * @param {string} seedRoot Existing `<dataRoot>/_seed`
  * @param {object} [options]
  * @param {string} [options.sourceDir] Shipped payload root (for tests)
- * @returns {Promise<{manifestMatch:boolean, retired:{entry:string,quarantinedTo:string}[], stale:{entry:string,reason:string}[], errors:{source:string,error:Error}[]}>}
+ * @returns {Promise<{manifestMatch:boolean, retired:{entry:string,quarantinedTo:string}[], migrated:{entry:string,backedUpTo:string}[], stale:{entry:string,reason:string}[], errors:{source:string,error:Error}[]}>}
  */
 export async function reconcileSeedPool(seedRoot, { sourceDir = DEFAULT_SEED_SOURCE_DIR } = {}) {
-    const report = { manifestMatch: false, retired: [], stale: [], errors: [] };
+    const report = { manifestMatch: false, retired: [], migrated: [], stale: [], errors: [] };
     const manifestPath = path.join(sourceDir, SEED_MANIFEST_FILENAME);
     let manifest;
     let manifestBytes;
@@ -455,6 +499,12 @@ export async function reconcileSeedPool(seedRoot, { sourceDir = DEFAULT_SEED_SOU
     }
     const poolManifest = await fs.promises.readFile(path.join(seedRoot, SEED_MANIFEST_FILENAME)).catch(() => null);
     report.manifestMatch = !!(poolManifest && poolManifest.equals(manifestBytes));
+    let poolManifestJson = null;
+    try {
+        poolManifestJson = poolManifest ? JSON.parse(poolManifest.toString('utf8')) : null;
+    } catch {
+        poolManifestJson = null;
+    }
 
     const poolCardApps = path.join(seedRoot, 'card-apps');
     let entries = [];
@@ -496,8 +546,15 @@ export async function reconcileSeedPool(seedRoot, { sourceDir = DEFAULT_SEED_SOU
         });
     }
 
-    // Declared-payload drift is reported, never auto-replaced — operator
-    // edits to a pool file are real edits, not shadowing.
+    // Declared-payload drift is normally reported, never auto-replaced —
+    // operator edits to a pool file are real edits, not shadowing. The one
+    // deliberate exception is an upgrade chain: when the pool's own previous
+    // provenance manifest fingerprints this exact file and the bytes still
+    // match that fingerprint, the file is provably an unchanged release
+    // payload rather than operator work. Only then is it swapped for the
+    // shipped successor (old bytes preserved under `_retired/`). Anything
+    // else stays put and remains a stale report.
+    let payloadMigrationFailed = false;
     for (const [rel, want] of Object.entries(manifest.payload ?? {})) {
         const file = path.join(seedRoot, rel);
         if (!fs.existsSync(file)) {
@@ -505,12 +562,38 @@ export async function reconcileSeedPool(seedRoot, { sourceDir = DEFAULT_SEED_SOU
             continue;
         }
         try {
-            const got = crypto.createHash('sha256').update(await fs.promises.readFile(file)).digest('hex');
-            if (got !== want.sha256) {
-                report.stale.push({ entry: rel, reason: 'pool copy differs from the shipped payload — presumed operator-modified' });
+            const currentBytes = await fs.promises.readFile(file);
+            if (fileMatchesFingerprint(currentBytes, want)) {
+                continue;
             }
+            const sourceFile = path.join(sourceDir, rel);
+            const sourceBytes = await fs.promises.readFile(sourceFile).catch(() => null);
+            const priorFingerprint = poolManifestJson?.payload?.[rel];
+            if (sourceBytes
+                && fileMatchesFingerprint(sourceBytes, want)
+                && fileMatchesFingerprint(currentBytes, priorFingerprint)) {
+                const migrated = await migrateSeedPayloadFile(seedRoot, rel, file, sourceFile, report);
+                payloadMigrationFailed ||= !migrated;
+                continue;
+            }
+            report.stale.push({ entry: rel, reason: 'pool copy differs from the shipped payload — presumed operator-modified' });
         } catch (error) {
             report.errors.push({ source: file, error });
+        }
+    }
+
+    if (report.migrated.length > 0 && !payloadMigrationFailed) {
+        // Advance the pool's provenance marker after successful payload
+        // migration. This is what makes the NEXT release able to prove the
+        // same file again; the payload hashes inside the manifest still
+        // protect any operator-modified content from being overwritten. If
+        // any proven payload migration itself failed, keep the old manifest
+        // so the next boot can still prove and retry that file.
+        try {
+            await replaceFileAtomic(path.join(seedRoot, SEED_MANIFEST_FILENAME), manifestBytes);
+            report.manifestMatch = true;
+        } catch (error) {
+            report.errors.push({ source: path.join(seedRoot, SEED_MANIFEST_FILENAME), error });
         }
     }
     return report;

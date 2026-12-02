@@ -24,7 +24,7 @@ const RULE_MARK = '【哨戒落账：常驻尺，不等于已触发】';
 const INSERT = `${RULE_MARK}
 本条常驻只为让叙事者每轮衡量是否越界，不等于已经触发。普通「俺寻思」、玩梗、奇葩产业、局部乌龙、钻制度空子，照常成立并由世界自我修正，不得借天道惩罚。只有玩家实际行动已经满足三大禁区之一，才宣布触发；触发当轮必须写清是哪条禁区、阶段一如何真实落地（断市、通缉、陌生修士敌视、公署施压，核心亲信除外），并用 _.set 落账，不许只提名词：
 _.set('stat_data.天道',{'状态':'青州皆敌','事由':'<具体禁区>','起':<触发日>,'案':'D<触发日>-<短名>','缓和':0});
-若 stat_data.天道.案 仍是同一场，禁止重复宣布、重复收费。玩家仍压不住世界意志，才把 状态 改成 '天命之子' 并写出七日保护期与巅峰对决倒计时；未越红线则保持 '平静'。
+若 stat_data.天道.案 仍是同一场，禁止重复宣布、重复收费。若世界意志围剿仍压不住玩家，才把 状态 改成 '天命之子' 并写出七日保护期与巅峰对决倒计时；未越红线则保持 '平静'。
 
 【破财消灾：灵石可缓和，不可抹账】
 触发后玩家可明确选择花钱：供奉天地、赔偿受灾者、委托大派作法赎罪，任选其一写成故事。首轮至少 100 灵石才有明显缓和，钱必须真实从 stat_data.资源.灵石 扣成扣除后的新余额，并同轮写 _.set('stat_data.天道.缓和',<本场累计已付灵石>); 少于 100 只能买短暂喘息。
@@ -33,7 +33,17 @@ _.set('stat_data.天道',{'状态':'青州皆敌','事由':'<具体禁区>','起
 `;
 
 function patchTiandaoContent(content) {
-    if (content.includes(RULE_MARK)) return content;
+    const wrongEscalation = '玩家仍压不住世界意志，才把 状态 改成 \'天命之子\'';
+    const rightEscalation = '若世界意志围剿仍压不住玩家，才把 状态 改成 \'天命之子\'';
+    if (content.includes(RULE_MARK)) {
+        if (content.includes(wrongEscalation)) {
+            return content.replace(wrongEscalation, rightEscalation);
+        }
+        if (!content.includes(rightEscalation)) {
+            throw new Error('tiandao marker present but the Chosen One escalation condition is missing');
+        }
+        return content;
+    }
     const anchor = '【终极造化：降伏天道，至高自由】';
     const hits = content.split(anchor).length - 1;
     if (hits !== 1) throw new Error(`tiandao anchor expected once, got ${hits}`);
@@ -132,6 +142,7 @@ console.log('tiandao patch markers:', {
     constant: embeddedEntry.constant === true && seedEntry.constant === true,
     ignoreBudget: embeddedEntry.extensions?.ignore_budget === true && seedEntry.ignoreBudget === true,
     rule: embeddedEntry.content.includes(RULE_MARK),
+    chosenOneCondition: embeddedEntry.content.includes('若世界意志围剿仍压不住玩家，才把 状态 改成 \'天命之子\''),
     indexTiandao: idx.includes('tiandao: sd[\'天道\']'),
     gate: idx.includes('｜天道:'),
 });

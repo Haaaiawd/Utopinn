@@ -199,6 +199,20 @@ test('token 预算:溢出后普通条目停,ignoreBudget 继续', async () => {
     assert.ok(r.worldInfoBefore.includes('Z'.repeat(500)));
 });
 
+test('ignoreBudget 条目不消耗后续条目的 lore 预算', async () => {
+    const mk = (uid, content, over = {}) => entry({ uid, constant: true, content, ...over });
+    // maxContext=400 → budget=100 with countTokens=len. The 500-char exempt
+    // entry would crowd out the 60-char normal entry if it were counted.
+    const entries = [
+        mk(1, 'I'.repeat(500), { order: 300, ignoreBudget: true }),
+        mk(2, 'S'.repeat(60), { order: 200 }),
+    ];
+    const ctx = makeCtx(entries, { settings: { worldInfoBudget: 25, worldInfoBudgetCap: 0 } });
+    const r = await checkWorldInfo(['x'], 400, false, {}, ctx);
+    assert.ok(r.worldInfoBefore.includes('I'.repeat(500)));
+    assert.ok(r.worldInfoBefore.includes('S'.repeat(60)));
+});
+
 test('budget_cap 硬上限', async () => {
     const mk = (uid, c) => entry({ uid, constant: true, content: c, order: uid });
     const ctx = makeCtx([mk(1, 'AAAA'), mk(2, 'BBBB')], {

@@ -2,12 +2,12 @@
   "version": 1,
   "payload": {
     "README.md": {
-      "sha256": "463040725f55d1d533ae7b3beec634c98613ce51727c40854f13a220ec6bbeba",
-      "bytes": 4521
+      "sha256": "d8a2336334314ecb102804afe4c8583e2a4e4da0aa79e81167ab6e6c000a7874",
+      "bytes": 5038
     },
     "worlds/我没想当掌门啊｜世界书 v1.8.json": {
-      "sha256": "ef79c75955dac41ac489c544dd25e4d67942df5fb4fd0e7016e0057335366213",
-      "bytes": 1805648
+      "sha256": "c5dfb18de427bd57666ad65e7bbb025a5d5437eb5a3e7df9a683fe65d73f09dc",
+      "bytes": 1805657
     }
   },
   "retired": {

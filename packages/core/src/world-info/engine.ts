@@ -480,7 +480,7 @@ export async function checkWorldInfo(
             newEntries = [...activatedNow];
         }
 
-        let newContent = '';
+        let newBudgetedContent = '';
         const textToScanTokens = await countTokens(allActivatedText);
         const entriesBeforeGroupFilter = [...newEntries];
         filterByInclusionGroups(newEntries, allActivatedEntries, buffer, scanState, timedEffects, settings, rng);
@@ -530,9 +530,12 @@ export async function checkWorldInfo(
 
             // Substitute macros inline (see original note re: \{{...}} escapes)
             entry.content = substitute(entry.content ?? '');
-            newContent += `${entry.content}\n`;
 
-            if (!entry.ignoreBudget && (textToScanTokens + (await countTokens(newContent))) >= budget) {
+            if (!entry.ignoreBudget) {
+                newBudgetedContent += `${entry.content}\n`;
+            }
+
+            if (!entry.ignoreBudget && (textToScanTokens + (await countTokens(newBudgetedContent))) >= budget) {
                 if (!tokenBudgetOverflowed) {
                     if (ctx.onBudgetOverflow) {
                         ctx.onBudgetOverflow(budget, allActivatedEntries.size);

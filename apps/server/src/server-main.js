@@ -1140,6 +1140,9 @@ initUserStorage(globalThis.DATA_ROOT)
             for (const retired of reconcile?.retired ?? []) {
                 console.info(`_seed pool: retired stale entry ${retired.entry} → ${retired.quarantinedTo}`);
             }
+            for (const migrated of reconcile?.migrated ?? []) {
+                console.info(`_seed pool: migrated seed payload ${migrated.entry} → shipped release copy (old bytes at ${migrated.backedUpTo})`);
+            }
             for (const stale of reconcile?.stale ?? []) {
                 console.warn(`_seed pool: ${stale.entry} — ${stale.reason}`);
             }

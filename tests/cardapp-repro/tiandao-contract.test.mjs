@@ -16,12 +16,12 @@ const WORLD = path.join(ROOT, 'apps/server/default/_seed/worlds/我没想当掌�
 const UID = 948;
 const GLOBAL_RULE = '「俺寻思」在这个世界会成真；哪怕逻辑一时不顺，世界也会自我修正、把事圆回来。闹得太过、偏得太远，自有天道收拾。';
 const WORLD_SETTINGS = {
-    world_info_depth: 2,
-    world_info_budget: 25,
-    world_info_recursive: true,
-    world_info_case_sensitive: false,
-    world_info_match_whole_words: true,
-    world_info_budget_cap: 0,
+    worldInfoDepth: 2,
+    worldInfoBudget: 25,
+    worldInfoRecursive: true,
+    worldInfoCaseSensitive: false,
+    worldInfoMatchWholeWords: true,
+    worldInfoBudgetCap: 0,
 };
 
 function loadCard() {
@@ -46,24 +46,28 @@ async function loadRuntimeHelpers(card) {
     return import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));
 }
 
-async function scanUids(card, userText, trigger = 'normal') {
+async function scanWorld(card, userText, trigger = 'normal', settings = {}) {
     const world = convertCharacterBook(card.data.character_book);
     const entries = Object.values(world.entries)
         .sort((a, b) => (b.order ?? 0) - (a.order ?? 0))
         .map(e => ({ ...e, world: 'seed' }));
     const enc = resolveTokenizer('gpt-4o');
-    const out = await checkWorldInfo(
+    return checkWorldInfo(
         [`User: ${userText}`],
         8192,
         true,
         { trigger },
         {
-            settings: WORLD_SETTINGS,
+            settings: { ...WORLD_SETTINGS, ...settings },
             sortedEntries: entries,
             chatMetadata: {},
             countTokens: t => enc.encode(String(t)).length,
         },
     );
+}
+
+async function scanUids(card, userText, trigger = 'normal', settings = {}) {
+    const out = await scanWorld(card, userText, trigger, settings);
     return [...out.allActivatedEntries].map(e => e.uid);
 }
 
@@ -84,6 +88,8 @@ test('tiandao entry is a synchronized budget-proof constant in embedded and seed
     assert.match(embedded.content, /stat_data\.资源\.灵石/);
     assert.match(embedded.content, /stat_data\.天道\.缓和/);
     assert.match(embedded.content, /重生成\/换分支重放时不得再次扣同一笔/);
+    assert.match(embedded.content, /若世界意志围剿仍压不住玩家，才把 状态 改成 '天命之子'/);
+    assert.doesNotMatch(embedded.content, /玩家仍压不住世界意志，才把 状态 改成 '天命之子'/);
     assert.ok(card.data.description.includes(GLOBAL_RULE));
     assert.equal(card.data.description.length, 2951);
 });
@@ -109,6 +115,16 @@ test('tiandao judgment survives regenerate/swipe/continue trigger types', async 
         const uids = await scanUids(card, text, trigger);
         assert.ok(uids.includes(UID), `${trigger}: uid ${UID} absent`);
     }
+});
+
+test('compact lore budget keeps both the constant tiandao ruler and the state contract', async () => {
+    const card = loadCard();
+    // 8000 is deliberately tight for this book: the uid-1085 constant plus
+    // uid 900 fit without uid 948's exempt text, but not with it. This makes
+    // the budget interaction observable instead of hiding it behind a huge cap.
+    const uids = await scanUids(card, '今日在静室打坐，运转周天。', 'normal', { worldInfoBudget: 100, worldInfoBudgetCap: 8000 });
+    assert.ok(uids.includes(UID), `uid ${UID} absent under compact budget; activated=${uids.join(',')}`);
+    assert.ok(uids.includes(900), `state contract uid 900 displaced under compact budget; activated=${uids.join(',')}`);
 });
 
 test('CardApp ledger records tiandao mitigation exactly once and projects it into the gate line', async () => {
