@@ -24,27 +24,36 @@ const CHECK = process.argv.includes('--check');
 const TIANDAO_UID = 948;
 const RULE_MARK = '【哨戒落账：常驻尺，不等于已触发】';
 const FINAL_ANCHOR = '【终极造化：降伏天道，至高自由】';
+const PRINCIPLE_ANCHOR = '唯有触犯以下【三大绝对禁区】，方会激活【天道纠正机制】：';
+const HIGH_BAR_PRINCIPLE = '天道不为审判或扫兴，只为世界接住极大想象力：意图不算、口嗨不算、已由世界自行消化的局部冲突不算；宁可漏判，不可错罚。';
 
 const INSERT = `${RULE_MARK}
-本条常驻只为让叙事者每轮衡量是否越界，不等于已经触发。普通「俺寻思」、玩梗、奇葩产业、局部乌龙、钻制度空子，照常成立并由世界自我修正，不得借天道惩罚。只有玩家实际行动已经满足三大禁区之一，才宣布触发；触发当轮必须写清是哪条禁区、阶段一如何真实落地（断市、通缉、陌生修士敌视、公署施压，核心亲信除外），并用 _.set 落账，不许只提名词：
+本条常驻只为让叙事者每轮衡量是否越界，不等于已经触发。普通「俺寻思」、荒诞产业、钻空子、玩梗、口头威胁、未真正实施的越界计划，均不触发；能由世界自我修正、圆成喜剧、新事件或新规矩的局部冲突，先让世界接住。只有实际能力与行动已明确越过三大禁区之一，才宣布触发；即便触发，也先让具体角色、势力或异象接招，写成新的冲突与戏，不写“你违规了，系统处罚你”。触发当轮必须写清是哪条禁区、阶段一如何真实落地（断市、通缉、陌生修士敌视、公署施压，核心亲信除外），并用 _.set 落账，不许只提名词：
 _.set('stat_data.天道',{'状态':'青州皆敌','事由':'<具体禁区>','起':<触发日>,'案':'D<触发日>-<短名>'});
 若 stat_data.天道.案 仍是同一场，禁止重复宣布、重复结算。若世界意志围剿仍压不住玩家，才把 状态 改成 '天命之子' 并写出七日保护期与巅峰对决倒计时；未越红线则保持 '平静'。
 
 【偿业：天道不收钱】
-先停止越界，付同等量级代价：补偿受灾者、封存越界力、立契受枷。灵石只能换补救所需人事物。成立则「青州皆敌」降「戴罪」：围杀变监视、断市、排斥；天命未生可止，已生不抹，只可断援、隔离或留谈判口。同案不重复结算；_.set 写 stat_data.天道 与损耗，必留一项不可逆代价。
-补是救人、赔偿、重建、归还、供养幸存者；封是拆毁、封印、缴出或主动束缚越界力量/知识/器物；枷是立可被世界执行的天道契约，限制未来行为、开放监视、承担修复期限、押上设施或弟子。三者只是同一条规则的证据，不做三套系统。代价归位：行囊记越界物消耗/封存契，牵扯记天道契约/监视，日务记修复/守界/看守义务，资源/设施/名册/势力/渠道队/主线记实际代价；灵石只有明确用于救灾、材料、阵法、人力时才扣，并写扣除后绝对余额。只交钱、假封存、暗地继续用均不成立；破约或再启封唤醒同一案。
+偿业不是受罚或交作业，而是越界冲突后重新谈世界怎么继续。先停止越界，付同等量级代价：补偿受灾者、封存越界力、立契受枷。灵石只能换补救所需人事物。成立则「青州皆敌」降「戴罪」：围杀变监视、断市、排斥；「戴罪」表示天道仍在盯这场大戏，不是道德判词。天命未生可止，已生不抹，只可断援、隔离或留谈判口。同案不重复结算；_.set 写 stat_data.天道 与损耗，必留一项不可逆代价。
+补是救人、赔偿、重建、归还、供养幸存者；封是拆毁、封印、缴出或主动束缚越界力量/知识/器物；枷是立可被世界执行的天道契约，限制未来行为、开放监视、承担修复期限、押上设施或弟子。三者只是同一条规则的证据，不做三套系统，不是扣完代价就结束：封存物可成为后续钥匙，契约带来交易、限制或新势力，救灾与守界长出弟子戏、支线与势力戏。代价归位：行囊记越界物消耗/封存契，牵扯记天道契约/监视，日务记修复/守界/看守义务，资源/设施/名册/势力/渠道队/主线记实际代价；灵石只有明确用于救灾、材料、阵法、人力时才扣，并写扣除后绝对余额。只交钱、假封存、暗地继续用均不成立；破约或再启封唤醒同一案。
 
 `;
 
 function patchTiandaoContent(content) {
-    const start = content.indexOf(RULE_MARK);
-    const end = content.indexOf(FINAL_ANCHOR);
+    let next = String(content);
+    if (!next.includes(HIGH_BAR_PRINCIPLE)) {
+        const hits = next.split(PRINCIPLE_ANCHOR).length - 1;
+        if (hits !== 1) throw new Error(`tiandao principle anchor expected exactly once, found ${hits}`);
+        next = next.replace(PRINCIPLE_ANCHOR, `${HIGH_BAR_PRINCIPLE}\n${PRINCIPLE_ANCHOR}`);
+    }
+
+    const start = next.indexOf(RULE_MARK);
+    const end = next.indexOf(FINAL_ANCHOR);
     if (end < 0) throw new Error('tiandao final anchor missing');
     if (start >= 0) {
         if (end <= start) throw new Error('tiandao markers out of order');
-        return content.slice(0, start) + INSERT + content.slice(end);
+        return next.slice(0, start) + INSERT + next.slice(end);
     }
-    return content.slice(0, end) + INSERT + content.slice(end);
+    return next.slice(0, end) + INSERT + next.slice(end);
 }
 
 function patchIndex(indexSource) {
@@ -178,6 +187,8 @@ console.log('tiandao patch markers:', {
     constant: embeddedEntry.constant === true && seedEntry.constant === true,
     ignoreBudget: embeddedEntry.extensions?.ignore_budget === true && seedEntry.ignoreBudget === true,
     compensation: embeddedEntry.content.includes('【偿业：天道不收钱】'),
+    highBar: embeddedEntry.content.includes(HIGH_BAR_PRINCIPLE),
+    funFirstCompensation: embeddedEntry.content.includes('封存物可成为后续钥匙'),
     noSpiritStoneCounter: !embeddedEntry.content.includes('stat_data.天道.缓和') && !idx.includes('mitigated'),
     chosenOneCondition: embeddedEntry.content.includes('若世界意志围剿仍压不住玩家，才把 状态 改成 \'天命之子\''),
     indexTiandao: idx.includes('tiandao: sd[\'天道\']'),

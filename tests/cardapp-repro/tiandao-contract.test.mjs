@@ -105,15 +105,21 @@ test('tiandao entry is a synchronized budget-proof constant in embedded and seed
     assert.equal(seeded.constant, true);
     assert.equal(seeded.ignoreBudget, true);
     assert.equal(seeded.content, embedded.content);
-    assert.match(embedded.content, /普通「俺寻思」/);
-    assert.match(embedded.content, /不得借天道惩罚/);
+    assert.match(embedded.content, /天道不为审判或扫兴，只为世界接住极大想象力：意图不算、口嗨不算、已由世界自行消化的局部冲突不算；宁可漏判，不可错罚。/);
+    assert.match(embedded.content, /普通「俺寻思」、荒诞产业、钻空子、玩梗、口头威胁、未真正实施的越界计划，均不触发/);
+    assert.match(embedded.content, /能由世界自我修正、圆成喜剧、新事件或新规矩的局部冲突，先让世界接住/);
+    assert.match(embedded.content, /只有实际能力与行动已明确越过三大禁区之一，才宣布触发/);
+    assert.match(embedded.content, /具体角色、势力或异象接招，写成新的冲突与戏，不写“你违规了，系统处罚你”/);
     assert.match(embedded.content, /【偿业：天道不收钱】/);
+    assert.match(embedded.content, /偿业不是受罚或交作业，而是越界冲突后重新谈世界怎么继续/);
     assert.match(embedded.content, /先停止越界，付同等量级代价：补偿受灾者、封存越界力、立契受枷/);
     assert.match(embedded.content, /灵石只能换补救所需人事物/);
     assert.match(embedded.content, /成立则「青州皆敌」降「戴罪」：围杀变监视、断市、排斥/);
+    assert.match(embedded.content, /「戴罪」表示天道仍在盯这场大戏，不是道德判词/);
     assert.match(embedded.content, /天命未生可止，已生不抹，只可断援、隔离或留谈判口/);
     assert.match(embedded.content, /同案不重复结算/);
     assert.match(embedded.content, /必留一项不可逆代价/);
+    assert.match(embedded.content, /不是扣完代价就结束：封存物可成为后续钥匙，契约带来交易、限制或新势力，救灾与守界长出弟子戏、支线与势力戏/);
     assert.match(embedded.content, /救人、赔偿、重建、归还、供养幸存者/);
     assert.match(embedded.content, /拆毁、封印、缴出或主动束缚越界力量\/知识\/器物/);
     assert.match(embedded.content, /立可被世界执行的天道契约/);
@@ -142,6 +148,37 @@ test('tiandao entry is a synchronized budget-proof constant in embedded and seed
 
     assert.ok(card.data.description.includes(GLOBAL_RULE));
     assert.equal(card.data.description.length, 2951);
+});
+
+test('tiandao high-bar tone statically pins boundary examples and derivative play', () => {
+    const content = embeddedEntry(loadCard()).content;
+
+    for (const example of ['普通「俺寻思」', '荒诞产业', '钻空子', '玩梗', '口头威胁', '未真正实施的越界计划']) {
+        assert.ok(content.includes(example), `missing non-trigger boundary example: ${example}`);
+    }
+    for (const required of [
+        '意图不算、口嗨不算',
+        '宁可漏判，不可错罚',
+        '已由世界自行消化的局部冲突不算',
+        '先让世界接住',
+        '实际能力与行动已明确越过三大禁区之一',
+        '偿业不是受罚或交作业',
+        '封存物可成为后续钥匙',
+        '契约带来交易、限制或新势力',
+        '救灾与守界长出弟子戏、支线与势力戏',
+    ]) {
+        assert.ok(content.includes(required), `missing high-bar/fun-first rule text: ${required}`);
+    }
+    for (const forbidden of [
+        '看起来很离谱即触发',
+        '口头威胁也触发',
+        '未实施的计划也算越界',
+        '偿业是系统处罚',
+        '偿业只是惩罚',
+        '戴罪是道德判词',
+    ]) {
+        assert.equal(content.includes(forbidden), false, `low-bar or punishment-only text present: ${forbidden}`);
+    }
 });
 
 test('tiandao judgment reaches the prompt for semantic violations without exact trigger words', async () => {

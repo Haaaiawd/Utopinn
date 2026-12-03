@@ -103,6 +103,7 @@ function makeBaseTiandaoWorldBuffer() {
     const world = JSON.parse(fs.readFileSync(currentPath, 'utf8'));
     const entry = Object.values(world.entries).find(e => Number(e.uid) === 948);
     assert.ok(entry, 'uid 948 must exist in the shipped world book');
+    entry.content = entry.content.replace('天道不为审判或扫兴，只为世界接住极大想象力：意图不算、口嗨不算、已由世界自行消化的局部冲突不算；宁可漏判，不可错罚。\n', '');
     const start = entry.content.indexOf('【哨戒落账：常驻尺，不等于已触发】');
     const end = entry.content.indexOf('【终极造化：降伏天道，至高自由】');
     assert.ok(start >= 0 && end > start, 'tiandao inserted block boundaries must be present');
@@ -695,8 +696,13 @@ test('e2e: upgraded base seed pool migrates before registration and the new acco
         const entry = worldUid948(JSON.parse(fs.readFileSync(accountWorld, 'utf8')));
         assert.equal(entry.constant, true, 'new account must receive the constant tiandao ruler');
         assert.equal(entry.ignoreBudget, true, 'new account must receive the budget-exempt tiandao ruler');
+        assert.match(entry.content, /天道不为审判或扫兴，只为世界接住极大想象力：意图不算、口嗨不算/);
+        assert.match(entry.content, /宁可漏判，不可错罚/);
+        assert.match(entry.content, /口头威胁、未真正实施的越界计划，均不触发/);
         assert.match(entry.content, /【偿业：天道不收钱】/);
+        assert.match(entry.content, /偿业不是受罚或交作业，而是越界冲突后重新谈世界怎么继续/);
         assert.match(entry.content, /补偿受灾者、封存越界力、立契受枷/);
+        assert.match(entry.content, /封存物可成为后续钥匙/);
         assert.match(entry.content, /若世界意志围剿仍压不住玩家，才把 状态 改成 '天命之子'/);
         assert.doesNotMatch(entry.content, /破财消灾：灵石可缓和，不可抹账/);
         assert.doesNotMatch(entry.content, /stat_data\.天道\.缓和/);
@@ -819,8 +825,13 @@ test('reconcile: unchanged prior-release world payload migrates; existing user b
     const entry = worldUid948(migrated);
     assert.equal(entry.constant, true);
     assert.equal(entry.ignoreBudget, true);
+    assert.match(entry.content, /天道不为审判或扫兴，只为世界接住极大想象力：意图不算、口嗨不算/);
+    assert.match(entry.content, /宁可漏判，不可错罚/);
+    assert.match(entry.content, /口头威胁、未真正实施的越界计划，均不触发/);
     assert.match(entry.content, /【偿业：天道不收钱】/);
+    assert.match(entry.content, /偿业不是受罚或交作业，而是越界冲突后重新谈世界怎么继续/);
     assert.match(entry.content, /补偿受灾者、封存越界力、立契受枷/);
+    assert.match(entry.content, /封存物可成为后续钥匙/);
     assert.match(entry.content, /若世界意志围剿仍压不住玩家，才把 状态 改成 '天命之子'/);
     assert.doesNotMatch(entry.content, /破财消灾：灵石可缓和，不可抹账/);
     assert.doesNotMatch(entry.content, /stat_data\.天道\.缓和/);
