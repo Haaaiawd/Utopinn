@@ -24,12 +24,16 @@ export function parsePngChunks(buf: Uint8Array): PngChunk[] {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     const chunks: PngChunk[] = [];
     let off = 8;
-    while (off + 12 <= buf.length) {
+    while (off + 8 <= buf.length) {
         const len = dv.getUint32(off);
         const name = String.fromCharCode(buf[off + 4]!, buf[off + 5]!, buf[off + 6]!, buf[off + 7]!);
+        if (name === 'IEND') {
+            chunks.push({ name, data: buf.subarray(off + 8, off + 8) });
+            break;
+        }
+        if (off + 12 + len > buf.length) break;
         chunks.push({ name, data: buf.subarray(off + 8, off + 8 + len) });
         off += 12 + len;
-        if (name === 'IEND') break;
     }
     return chunks;
 }
@@ -75,6 +79,12 @@ export function decodeTextChunk(data: Uint8Array): { keyword: string; text: stri
 function readTextChunkKeyword(data: Uint8Array): string {
     const sep = data.indexOf(0);
     return sep < 0 ? '' : tdLatin.decode(data.subarray(0, sep));
+}
+
+function isCardMetadataChunk(chunk: PngChunk): boolean {
+    if (chunk.name !== 'tEXt' && chunk.name !== 'zTXt' && chunk.name !== 'iTXt') return false;
+    const keyword = readTextChunkKeyword(chunk.data).toLowerCase();
+    return keyword === 'chara' || keyword === 'ccv3';
 }
 
 /** zTXt payload = keyword\0 + method(1B) + zlib(text) */
@@ -201,11 +211,7 @@ export function readCardFromPng(image: Uint8Array): string {
  * 行为对齐原 write():ccv3 写入失败静默忽略。
  */
 export function writeCardToPng(image: Uint8Array, cardJson: string): Uint8Array {
-    const chunks = parsePngChunks(image).filter(c => {
-        if (c.name !== 'tEXt') return true;
-        const kw = readTextChunkKeyword(c.data).toLowerCase();
-        return kw !== 'chara' && kw !== 'ccv3';
-    });
+    const chunks = parsePngChunks(image).filter(c => !isCardMetadataChunk(c));
     if (chunks[chunks.length - 1]?.name !== 'IEND') throw new Error('PNG missing IEND');
     const iend = chunks.pop()!;
 
@@ -226,11 +232,7 @@ export function writeCardToPng(image: Uint8Array, cardJson: string): Uint8Array 
 
 /** 复制 PNG 但剥掉 chara/ccv3 元数据(展示衍生图不携带卡面)。 */
 export function stripPngCardMetadata(image: Uint8Array): Uint8Array {
-    const chunks = parsePngChunks(image).filter(c => {
-        if (c.name !== 'tEXt') return true;
-        const kw = readTextChunkKeyword(c.data).toLowerCase();
-        return kw !== 'chara' && kw !== 'ccv3';
-    });
+    const chunks = parsePngChunks(image).filter(c => !isCardMetadataChunk(c));
     return encodePngChunks(chunks);
 }
 

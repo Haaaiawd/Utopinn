@@ -26,27 +26,26 @@ function extract(image) {
         const length = view.getUint32(idx);
         const typeOffset = idx + 4;
         const payloadOffset = idx + 8;
+        const name = String.fromCharCode(data[typeOffset], data[typeOffset + 1], data[typeOffset + 2], data[typeOffset + 3]);
+        if (!chunks.length && name !== 'IHDR') throw new Error('IHDR header missing');
+        if (name === 'IEND') {
+            ended = true;
+            chunks.push({ name, data: data.subarray(payloadOffset, payloadOffset) });
+            break;
+        }
         const crcOffset = payloadOffset + length;
         if (crcOffset + 4 > data.length) {
             throw new Error('.png file ended prematurely: chunk data or CRC missing');
         }
-        const name = String.fromCharCode(data[typeOffset], data[typeOffset + 1], data[typeOffset + 2], data[typeOffset + 3]);
-        if (!chunks.length && name !== 'IHDR') throw new Error('IHDR header missing');
         const payload = data.subarray(payloadOffset, crcOffset);
-        if (name !== 'IEND') {
-            const nameBytes = Uint8Array.of(data[typeOffset], data[typeOffset + 1], data[typeOffset + 2], data[typeOffset + 3]);
-            const crcExpect = zlibCrc32(payload, zlibCrc32(nameBytes)) | 0;
-            const crcActual = view.getInt32(crcOffset);
-            if (crcExpect !== crcActual) {
-                throw new Error(`CRC values for ${name} header do not match, PNG file is likely corrupted`);
-            }
+        const nameBytes = Uint8Array.of(data[typeOffset], data[typeOffset + 1], data[typeOffset + 2], data[typeOffset + 3]);
+        const crcExpect = zlibCrc32(payload, zlibCrc32(nameBytes)) | 0;
+        const crcActual = view.getInt32(crcOffset);
+        if (crcExpect !== crcActual) {
+            throw new Error(`CRC values for ${name} header do not match, PNG file is likely corrupted`);
         }
         chunks.push({ name, data: payload });
         idx = crcOffset + 4;
-        if (name === 'IEND') {
-            ended = true;
-            break;
-        }
     }
     if (!ended) throw new Error('.png file ended prematurely: no IEND header was found');
     return chunks;
@@ -67,6 +66,14 @@ function readTextChunkKeyword(payload) {
         return '';
     }
     return Buffer.from(payload.buffer, payload.byteOffset, separator).toString('latin1');
+}
+
+function isCardMetadataChunk(chunk) {
+    if (chunk.name !== 'tEXt' && chunk.name !== 'zTXt' && chunk.name !== 'iTXt') {
+        return false;
+    }
+    const keyword = readTextChunkKeyword(chunk.data).toLowerCase();
+    return keyword === 'chara' || keyword === 'ccv3';
 }
 
 /**
@@ -112,16 +119,7 @@ function encodeCardTextChunk(keyword, base64Payload) {
  * @returns {Buffer} PNG image buffer with metadata
  */
 export const write = (image, data) => {
-    const chunks = extract(image);
-    const tEXtChunks = chunks.filter(chunk => chunk.name === 'tEXt');
-
-    // Remove existing tEXt chunks
-    for (const tEXtChunk of tEXtChunks) {
-        const keyword = readTextChunkKeyword(tEXtChunk.data).toLowerCase();
-        if (keyword === 'chara' || keyword === 'ccv3') {
-            chunks.splice(chunks.indexOf(tEXtChunk), 1);
-        }
-    }
+    const chunks = extract(image).filter(chunk => !isCardMetadataChunk(chunk));
 
     // Add new v2 chunk before the IEND chunk
     const base64EncodedData = Buffer.from(data, 'utf8').toString('base64');
@@ -182,13 +180,7 @@ export const read = (image) => {
  * @returns {Buffer} PNG buffer without chara/ccv3 metadata
  */
 export const stripCharacterMetadata = (image) => {
-    const chunks = extract(image).filter((chunk) => {
-        if (chunk.name !== 'tEXt') {
-            return true;
-        }
-        const keyword = readTextChunkKeyword(chunk.data).toLowerCase();
-        return keyword !== 'chara' && keyword !== 'ccv3';
-    });
+    const chunks = extract(image).filter((chunk) => !isCardMetadataChunk(chunk));
     return Buffer.from(encode(chunks));
 };
 

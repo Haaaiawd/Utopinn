@@ -1794,7 +1794,7 @@ router.use('/characters/*', async (req, res) => {
         // display=1 is strictly an image-rendering representation: card PNGs
         // keep their pixel/chunk bytes but drop embedded chara/ccv3 metadata.
         // The canonical file URL remains unchanged for export/import clients.
-        const serveFile = (absolutePath, root) => {
+        const serveFile = (absolutePath, root, relativePath) => {
             invalidateFirefoxCache(filePath, req, res);
             if (req.query?.display === '1' && path.extname(absolutePath).toLowerCase() === '.png') {
                 try {
@@ -1804,14 +1804,14 @@ router.use('/characters/*', async (req, res) => {
                     // Corrupt/nonstandard PNGs fall back to the canonical bytes.
                 }
             }
-            return res.sendFile(absolutePath, { root });
+            return res.sendFile(relativePath, { root });
         };
         if (fs.existsSync(fullPath)) {
-            return serveFile(fullPath, directory);
+            return serveFile(fullPath, directory, path.relative(directory, fullPath));
         }
         const sharedPath = resolveSharedLibraryFilePath(req.user.directories, filePath);
         if (sharedPath) {
-            return serveFile(sharedPath, path.dirname(sharedPath));
+            return serveFile(sharedPath, path.dirname(sharedPath), path.basename(sharedPath));
         }
         return res.sendStatus(404);
     } catch (error) {

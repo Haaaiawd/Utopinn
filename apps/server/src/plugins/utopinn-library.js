@@ -656,20 +656,53 @@ function summarizeCharacterCard(card) {
                 delete nextCardApp.files;
                 nextExtensions.card_app = nextCardApp;
             }
-            const stripScriptContent = (script) => {
-                if (!script || typeof script !== 'object' || Array.isArray(script) || typeof script.content !== 'string') return script;
-                const { content, ...rest } = script;
-                return { ...rest, contentBytes: Buffer.byteLength(content, 'utf8') };
-            };
-            for (const key of ['tavern_helper', 'TavernHelper_scripts']) {
-                const value = nextExtensions[key];
-                if (Array.isArray(value)) {
-                    counts.tavernHelperScripts += value.length;
-                    nextExtensions[key] = value.map(stripScriptContent);
-                } else if (value && typeof value === 'object' && Array.isArray(value.scripts)) {
-                    counts.tavernHelperScripts += value.scripts.length;
-                    nextExtensions[key] = { ...value, scripts: value.scripts.map(stripScriptContent) };
+            const summarizeScriptEntry = (entry) => {
+                if (typeof entry === 'string') {
+                    return {
+                        projected: { scriptBytes: Buffer.byteLength(entry, 'utf8') },
+                        isScript: entry.length > 0,
+                    };
                 }
+                if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+                    return { projected: entry, isScript: false };
+                }
+                const { script, content, ...rest } = entry;
+                const projected = { ...rest };
+                let isScript = false;
+                if (typeof script === 'string') {
+                    projected.scriptBytes = Buffer.byteLength(script, 'utf8');
+                    isScript = script.length > 0;
+                }
+                if (typeof content === 'string') {
+                    projected.contentBytes = Buffer.byteLength(content, 'utf8');
+                    isScript = isScript || content.length > 0;
+                }
+                return { projected, isScript };
+            };
+            const summarizeScriptCollection = (value) => {
+                if (value == null) return { value, count: 0 };
+                const wasArray = Array.isArray(value);
+                const entries = wasArray ? value : [value];
+                let count = 0;
+                const projectedEntries = entries.map((entry) => {
+                    const { projected, isScript } = summarizeScriptEntry(entry);
+                    if (isScript) count += 1;
+                    return projected;
+                });
+                return { value: wasArray ? projectedEntries : projectedEntries[0], count };
+            };
+            for (const key of ['TavernHelper_scripts', 'th_scripts']) {
+                if (!Object.prototype.hasOwnProperty.call(nextExtensions, key)) continue;
+                const summarized = summarizeScriptCollection(nextExtensions[key]);
+                counts.tavernHelperScripts += summarized.count;
+                nextExtensions[key] = summarized.value;
+            }
+            const tavernHelper = nextExtensions.tavern_helper;
+            if (tavernHelper && typeof tavernHelper === 'object' && !Array.isArray(tavernHelper)
+                && Object.prototype.hasOwnProperty.call(tavernHelper, 'scripts')) {
+                const summarized = summarizeScriptCollection(tavernHelper.scripts);
+                counts.tavernHelperScripts += summarized.count;
+                nextExtensions.tavern_helper = { ...tavernHelper, scripts: summarized.value };
             }
             next.extensions = nextExtensions;
         }
@@ -694,7 +727,11 @@ function summarizeCharacterCard(card) {
         omitted: [
             ...(counts.cardAppFiles ? ['extensions.card_app.files'] : []),
             ...(counts.characterBookEntries ? ['character_book.entries'] : []),
-            ...(counts.tavernHelperScripts ? ['extensions.tavern_helper.scripts[].content', 'extensions.TavernHelper_scripts[].content'] : []),
+            ...(counts.tavernHelperScripts ? [
+                'extensions.tavern_helper.scripts[].script/content',
+                'extensions.TavernHelper_scripts[].script/content',
+                'extensions.th_scripts[].script/content',
+            ] : []),
         ],
     };
     return out;
