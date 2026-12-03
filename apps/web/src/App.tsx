@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { I18nProvider, useI18n } from './i18n';
 import {
-    MOCK_CARDS, MOCK_CHATS, MOCK_GLOBAL_LORE,
+    MOCK_GLOBAL_LORE,
     MOCK_IM_CHANNELS, MOCK_MODELS,
     MOCK_NOVEL_CHAPTERS, MOCK_PRESET_BLOCKS, MOCK_PRESETS,
     MOCK_VN, MOCK_WORLDBOOK,
@@ -237,10 +237,11 @@ function Shell() {
     const { t } = useI18n();
     const [view, setView] = useState<ViewId>('chat');
     const [charDir, setCharDir] = useState<string | null>(null);
-    const [chats, setChats] = useState<ChatSummary[]>([...MOCK_CHATS]);
-    const [activeChat, setActiveChat] = useState('c1');
+    const [chats, setChats] = useState<ChatSummary[]>([]);
+    const [activeChat, setActiveChat] = useState('');
+    const [chatsError, setChatsError] = useState<string | null>(null);
     const [cards, setCards] = useState<Map<string, CardItem>>(new Map());
-    const [cardsMock, setCardsMock] = useState(false);
+    const [cardsError, setCardsError] = useState<string | null>(null);
     const [importDrafts, setImportDrafts] = useState<ImportDraft[]>([]);
     const [dropVeil, setDropVeil] = useState(false);
     const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
@@ -264,6 +265,7 @@ function Shell() {
     const [serverStatus, setServerStatus] = useState<ServerStatus>('checking');
     const [hintState, setHint] = useState<{ msg: string; err?: boolean } | null>(null);
     const hintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const chatCreateInFlightRef = useRef(new Set<string>());
 
     /* ——— 弹层与全局 chrome 状态 ——— */
     const [openDropdown, setOpenDropdown] = useState<string | null>(null);
@@ -510,22 +512,25 @@ function Shell() {
             /* st-* 舞台预演演示会话不再注入侧栏清单 —— 会话列以服务端真值为准,
                MOCK_STAGE_SESSIONS 种子仍留给舞台形态离线演示。 */
             setChats(real.map((c) => ({ ...c, pinned: isPinned(c) })));
+            setChatsError(null);
             return true;
-        } catch { return false; }
+        } catch (e) {
+            setChatsError(e instanceof Error ? e.message : String(e));
+            return false;
+        }
     }, []);
 
     const refreshCards = useCallback(async () => {
         try {
             const r = await listCharacters();
             setCards(new Map(r.items.map((c) => [c.charDir, c])));
-            setCardsMock(false);
             /* 卡清单重拉 = 外部改动可能已发生(导入覆盖/其他端写盘),
                卡文档缓存整桶清掉 —— 角色页/舞台头 chip 不读陈旧真值。 */
             invalidateCharDocs();
+            setCardsError(null);
             if (serverStatus === 'offline') setServerStatus('online');
-        } catch {
-            setCards(new Map(MOCK_CARDS.map((c) => [c.charDir, c])));
-            setCardsMock(true);
+        } catch (e) {
+            setCardsError(e instanceof Error ? e.message : String(e));
         }
     }, [serverStatus]);
 
@@ -734,16 +739,6 @@ function Shell() {
         setPersona(hit ? { avatar: hit.avatar, name: hit.name, description: hit.description } : null);
     }, [chat?.id, personas]);
 
-    /* 在线首次拉到真会话且当前指针指向不存在的 mock c1 → 自动切首个真会话 */
-    useEffect(() => {
-        if (!live) return;
-        const real = chats.filter((c) => !c.id.startsWith('st-') && c.id !== 'c1' && c.id !== 'c2');
-        if (real.length > 0 && (activeChat === 'c1' || activeChat === 'c2') && !chats.some((c) => c.id === activeChat && c.charDir !== 'demo-card')) {
-            const hasC1Real = real.some((c) => `${c.charDir}/${c.chatName}` === 'default_我没想当掌门啊/demo-chat');
-            if (!hasC1Real) setActiveChat(real[0]!.id);
-        }
-    }, [live, chats, activeChat]);
-
     /** Active-preset write lane — every surface mutates the shared store
        doc (optimistic apply + debounced fresh-base PUT). Because the store
        is the single source, external writes landing between our saves are
@@ -919,6 +914,8 @@ function Shell() {
     /* 会话名沿用 ST 默认格式 YYYY-M-D @HHh MMm SSs —— 自动命名,
        不再走 window.prompt;未指定卡时弹卡选择模态(NewChatModal)。 */
     const createChatFor = useCallback((targetDir: string) => {
+        if (chatCreateInFlightRef.current.has(targetDir)) return;
+        chatCreateInFlightRef.current.add(targetDir);
         const now = new Date();
         const pad = (n: number) => String(n).padStart(2, '0');
         const name = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()} @${pad(now.getHours())}h ${pad(now.getMinutes())}m ${pad(now.getSeconds())}s`;
@@ -926,7 +923,8 @@ function Shell() {
             .then(() => refreshChats())
             .then(() => { markWbSwitch(); setActiveChat(`${targetDir}/${name}`); })
             .then(() => setView('chat'))
-            .catch((e) => showHint(t('chat.send.failed') + ': ' + (e instanceof Error ? e.message : e)));
+            .catch((e) => showHint(t('chat.send.failed') + ': ' + (e instanceof Error ? e.message : e)))
+            .finally(() => chatCreateInFlightRef.current.delete(targetDir));
     }, [refreshChats, showHint, t, markWbSwitch]);
 
     const onNewChat = useCallback((charDir?: string) => {
@@ -1064,7 +1062,7 @@ function Shell() {
         renameChat: onRenameChat,
         deleteChat: onDeleteChat,
         togglePin: onTogglePin,
-        cards, cardsMock, refreshCards,
+        cards, cardsError, chatsError, refreshCards,
         importDrafts, queueImport, dismissImportDraft,
         currentUser, refreshCurrentUser,
         personas, refreshPersonas,
@@ -1245,7 +1243,7 @@ function Shell() {
         openTabs, activeTab, floatOrder, floatRects, floatMin, cardappFs, wbExpand, launcherSearch, panelParams,
         showHint, serverStatus, live, onNewChat, onRenameChat, onDeleteChat, onTogglePin, openPanel, refreshChats, clampForVp, clampAnchorForVp, floatSeedRect,
         markWbDirty, markWbSwitch,
-        cards, cardsMock, refreshCards, importDrafts, queueImport, dismissImportDraft,
+        cards, cardsError, chatsError, refreshCards, importDrafts, queueImport, dismissImportDraft,
         currentUser, refreshCurrentUser, personas, refreshPersonas, persona,
         openDropdown, accountPopOpen, settingsOpen, settingsTab, cmdkOpen, mobileDrawer,
         sheetSnap, vpMode, isMobile, studioNav, pluginsNav, adminNav, selectedPlugin,

@@ -89,6 +89,8 @@ export interface ShellCtx {
     railTab: string;
 
     chats: ChatSummary[];
+    /** 会话清单最近一次拉取失败原因;null=上次成功/尚未失败。 */
+    chatsError: string | null;
     /** 当前选中会话的 id(规范稿 activeSessionId);chat 是它解析出的对象。 */
     activeChat: string;
     chat: ChatSummary | null;
@@ -108,7 +110,8 @@ export interface ShellCtx {
 
     /** 角色卡展示面(charDir → 行),App 单次拉取供侧栏/主区共用。 */
     cards: Map<string, CardItem>;
-    cardsMock: boolean;
+    /** 卡清单最近一次拉取失败原因;null=上次成功/尚未失败。 */
+    cardsError: string | null;
     refreshCards: () => Promise<void>;
     importDrafts: ImportDraft[];
     queueImport: (drafts: ImportDraft[]) => void;

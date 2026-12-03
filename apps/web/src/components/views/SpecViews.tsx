@@ -8,6 +8,26 @@ import { Icon } from '../Icon';
 import { openCharEditor, openImportModal } from '../shell/overlayBus';
 import { CardMasonry, CardTile } from '../CardTile';
 
+/** 卡清单失败条:在线失败只说失败 + 给重试,不用演示卡填坑。 */
+function CardLoadError({ error, onRetry }: { error: string; onRetry: () => void }) {
+    const { t } = useI18n();
+    return (
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-[color:var(--border-strong)] bg-[color:var(--bg-surface)] px-4 py-3">
+            <div className="min-w-0">
+                <div className="text-[12.5px] font-medium text-[color:var(--fg-primary)]">{t('panel.loadFailed')}</div>
+                <div className="mt-0.5 truncate text-[11.5px] text-[color:var(--fg-muted)]" title={error}>{error}</div>
+            </div>
+            <button
+                type="button"
+                className="h-7 shrink-0 rounded-lg border border-[color:var(--border-strong)] px-3 text-[12px] font-medium text-[color:var(--fg-primary)] transition-colors hover:bg-[color:var(--bg-surface-hover)]"
+                onClick={onRetry}
+            >
+                {t('panel.retry')}
+            </button>
+        </div>
+    );
+}
+
 /** home:卡画廊 —— 点击卡面选中该卡最新会话(规范稿画廊网格)。
  *  移动端按规范稿 renderHomeGallery(true):h-12 头(menu + 标题 + 导入钮)
  *  + 「继续你的故事」hero + 16/11 封面砖(渐变压底,卡名·会话题叠字)。 */
@@ -33,6 +53,7 @@ export function HomeView() {
                 <div className="scroll-fade-mask min-h-0 flex-1 overflow-y-auto px-5 py-6">
                     <div className="mx-auto max-w-3xl space-y-8">
                         <div className="pt-2"><h1 className="heading-tight text-[24px] font-medium text-[color:var(--fg-primary)]">{t('home.hero')}</h1></div>
+                        {s.cardsError && <CardLoadError error={s.cardsError} onRetry={() => void s.refreshCards()} />}
                         <CardMasonry>
                             {cards.map((c) => {
                                 const chat = s.chats.find((x) => x.charDir === c.charDir);
@@ -70,6 +91,7 @@ export function HomeView() {
                         <span>{t('ov.import.short')}</span>
                     </button>
                 </div>
+                {s.cardsError && <CardLoadError error={s.cardsError} onRetry={() => void s.refreshCards()} />}
                 {cards.length === 0 ? (
                     <div className="flex min-h-[260px] flex-col items-center justify-center rounded-2xl border border-dashed border-[color:var(--border-strong)] p-8 text-center">
                         <div className="text-[13.5px] font-medium text-[color:var(--fg-secondary)]">{t('studio.cards.empty')}</div>

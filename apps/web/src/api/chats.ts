@@ -200,6 +200,7 @@ export async function getChat(charDir: string, chatName: string): Promise<{ head
 export async function listAllChats(): Promise<import('../types').ChatSummary[]> {
     const { items: chars } = await apiGet<{ items: { charDir: string; name: string; readable: boolean }[] }>('/api/utopinn/characters');
     const out: import('../types').ChatSummary[] = [];
+    let firstFailure: unknown = null;
     for (const c of chars.filter((x) => x.readable !== false)) {
         try {
             const { items: chats } = await apiGet<{ items: { name: string; messageCount: number; updatedAt: string }[] }>(
@@ -215,8 +216,13 @@ export async function listAllChats(): Promise<import('../types').ChatSummary[]> 
                     updatedAt: ch.updatedAt,
                 });
             }
-        } catch { /* per-char chat list failure doesn't kill the sidebar */ }
+        } catch (e) {
+            firstFailure ??= e;
+        }
     }
+    /* 卡清单成功但任一会话清单失败时不能装作「这就是空/完整真值」;
+       让壳进 error+retry,已保留的旧真实会话由状态层决定是否继续展示。 */
+    if (firstFailure) throw firstFailure;
     return out;
 }
 
@@ -244,14 +250,19 @@ export async function listChatsForChar(charDir: string): Promise<{ items: CharCh
 const chatMessagesUrl = (charDir: string, chatName: string) =>
     `/api/utopinn/characters/${encodeURIComponent(charDir)}/chats/${encodeURIComponent(chatName)}/messages`;
 
-/** Create a chat file(server saves header;卡有 first_mes 时服务端
- *  同步播种开场问候楼(TASK-059),捎上的空 system 占位楼被顶位;
- *  utopinn messages 路由「缺失即建」+ autoInit settle)。 */
+/** Create exactly one chat file through the explicit PUT write surface.
+ *  服务端播种开场问候楼(TASK-059);这里不再借 messages「缺失即建」
+ *  塞空 system 占位楼 —— 新建动作本身只产生这一条会话文件。 */
 export async function createChat(charDir: string, chatName: string): Promise<void> {
-    await apiPost(chatMessagesUrl(charDir, chatName), {
-        chat_metadata: {},
-        message: { name: '', is_user: false, is_system: true, mes: '', send_date: new Date().toISOString(), extra: {} },
-    });
+    const res = await apiFetch(
+        `/api/utopinn/characters/${encodeURIComponent(charDir)}/chats/${encodeURIComponent(chatName)}`,
+        {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ header: { chat_metadata: {} } }),
+        },
+    );
+    await assertOk(res);
 }
 
 /**

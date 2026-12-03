@@ -1,28 +1,8 @@
-// Mock data for offline development — every consumer labels it 'mock'.
-// Shapes mirror the real contracts: ChatSummary (sidebar),
-// PreviewResponse (assembled prompt). 会话楼层不落 mock(假数据令:
-// 离线舞台空楼层,不编台词)。
-import type { CardItem } from './characters';
+// Mock data for explicit offline/stage-preview development seams — every
+// remaining consumer labels it 'mock'. Shape mirrors PreviewResponse
+// (assembled prompt). 会话楼层与角色卡/会话清单不落 mock(假数据令:
+// 工作台空就是空,失败就是失败)。
 import type { ChatSummary, PreviewRequestBody, PreviewResponse } from '../types';
-
-// c1 points at the seeded dev card/chat (data/default-user: default_我没想当掌门啊
-// + chats/default_我没想当掌门啊/demo-chat.jsonl) so a running server returns REAL
-// assembled prompts. c2 is intentionally nonexistent → honest 404 path.
-// pinned/defaultTabs 是规范稿 s.* 语义(pinned → 侧栏置顶区,
-// defaultTabs → 选中时工作台自动开出的板块)。
-export const MOCK_CHATS: ChatSummary[] = [
-    { id: 'c1', title: '掌门账房线', charDir: 'default_我没想当掌门啊', chatName: 'demo-chat', group: 'ungrouped', updatedAt: '刚刚', pinned: true, defaultTabs: ['cardapp'] },
-    { id: 'c2', title: '旧港灯塔', charDir: 'demo-card', chatName: 'lighthouse', group: 'ungrouped', updatedAt: '昨天', pinned: true },
-];
-
-/** /api/utopinn/characters 的 mock 形状(library 卡格用);线型属 api/characters。 */
-export type { CardItem };
-
-export const MOCK_CARDS: CardItem[] = [
-    { charDir: 'default_我没想当掌门啊', name: '归墟', avatar: null, fileName: 'default_我没想当掌门啊.png', fileSize: 512_000, tags: ['lighthouse', 'keeper'], readable: true },
-    { charDir: 'demo-card', name: '旧港守灯人', avatar: null, fileName: 'demo-card.png', fileSize: 487_000, tags: [], readable: true },
-    { charDir: 'corrupted-stub', name: 'corrupted-stub', avatar: null, fileName: 'corrupted-stub.json', fileSize: 12_000, tags: [], readable: false },
-];
 
 const CHAR_NAME = '归墟';
 const USER_NAME = '旅人';
