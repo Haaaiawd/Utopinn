@@ -105,11 +105,38 @@ test('tiandao entry is a synchronized budget-proof constant in embedded and seed
     assert.equal(seeded.constant, true);
     assert.equal(seeded.ignoreBudget, true);
     assert.equal(seeded.content, embedded.content);
-    assert.match(embedded.content, /天道不为审判或扫兴，只为世界接住极大想象力：意图不算、口嗨不算、已由世界自行消化的局部冲突不算；宁可漏判，不可错罚。/);
-    assert.match(embedded.content, /普通「俺寻思」、荒诞产业、钻空子、玩梗、口头威胁、未真正实施的越界计划，均不触发/);
-    assert.match(embedded.content, /能由世界自我修正、圆成喜剧、新事件或新规矩的局部冲突，先让世界接住/);
-    assert.match(embedded.content, /只有实际能力与行动已明确越过三大禁区之一，才宣布触发/);
-    assert.match(embedded.content, /具体角色、势力或异象接招，写成新的冲突与戏，不写“你违规了，系统处罚你”/);
+    for (const original of [
+        '唯有触犯以下【三大绝对禁区】，方会激活【天道纠正机制】：',
+        '1.【体系越界 / 降维打击】：',
+        '大量使用远强于且根本不属于本故事卡体系的超规格降维力量（如开挂一拳爆星、二向箔降维打击、纳米机械死星、洪荒至高圣人因果道法等）。',
+        '2.【强闯边界 / 执意离境】：',
+        '无视迷雾警告，动用因果级手段强行破拆青州边界迷雾、执意探索青州之外的虚空世界。',
+        '3.【灭世浩劫 / 生灵涂炭】：',
+        '造成不可逆的世界级大崩坏，屠戮灭绝全青州超过 80% 以上的凡人与修士人口。',
+    ]) {
+        assert.ok(embedded.content.includes(original), `original three-forbidden-zone text missing: ${original}`);
+    }
+    for (const sentinel of [
+        '本条常驻只供每轮衡量是否越界，不等于已经触发',
+        '普通「俺寻思」、玩梗、奇葩产业、局部乌龙、钻制度空子照常成立，世界自行圆回，不触发天道纠正',
+        '唯有触犯上述三大绝对禁区，才启动天道纠正',
+        '触发后把后果写成世界接招的大冲突',
+    ]) {
+        assert.ok(embedded.content.includes(sentinel), `compact sentinel text missing: ${sentinel}`);
+    }
+    for (const removed of [
+        '天道不为审判或扫兴，只为世界接住极大想象力',
+        '意图不算、口嗨不算',
+        '宁可漏判',
+        '不可错罚',
+        '未真正实施的越界计划',
+        '实际能力与行动已明确越过',
+        '已由世界自行消化的局部冲突不算',
+        '只有实际能力',
+        '先让世界接住',
+    ]) {
+        assert.equal(embedded.content.includes(removed), false, `removed high-bar caution text still present: ${removed}`);
+    }
     assert.match(embedded.content, /【偿业：天道不收钱】/);
     assert.match(embedded.content, /偿业不是受罚或交作业，而是越界冲突后重新谈世界怎么继续/);
     assert.match(embedded.content, /先停止越界，付同等量级代价：补偿受灾者、封存越界力、立契受枷/);
@@ -150,26 +177,36 @@ test('tiandao entry is a synchronized budget-proof constant in embedded and seed
     assert.equal(card.data.description.length, 2951);
 });
 
-test('tiandao high-bar tone statically pins boundary examples and derivative play', () => {
+test('tiandao original threshold and derivative play stay pinned without extra caution rules', () => {
     const content = embeddedEntry(loadCard()).content;
 
-    for (const example of ['普通「俺寻思」', '荒诞产业', '钻空子', '玩梗', '口头威胁', '未真正实施的越界计划']) {
-        assert.ok(content.includes(example), `missing non-trigger boundary example: ${example}`);
+    for (const original of [
+        '阶段一【世界意志敌意（青州皆敌）】：',
+        '阶段二【催生天命之子（降维养蛊）】：',
+        '【终极造化：降伏天道，至高自由】',
+        '系统结算并奖励专属造化神物：【天道的通行证】。',
+    ]) {
+        assert.ok(content.includes(original), `original tiandao stage/reward text missing: ${original}`);
+    }
+    for (const example of ['普通「俺寻思」', '玩梗', '奇葩产业', '局部乌龙', '钻制度空子']) {
+        assert.ok(content.includes(example), `missing compact non-trigger example: ${example}`);
     }
     for (const required of [
-        '意图不算、口嗨不算',
-        '宁可漏判，不可错罚',
-        '已由世界自行消化的局部冲突不算',
-        '先让世界接住',
-        '实际能力与行动已明确越过三大禁区之一',
+        '唯有触犯上述三大绝对禁区，才启动天道纠正',
+        '触发后把后果写成世界接招的大冲突',
         '偿业不是受罚或交作业',
         '封存物可成为后续钥匙',
         '契约带来交易、限制或新势力',
         '救灾与守界长出弟子戏、支线与势力戏',
     ]) {
-        assert.ok(content.includes(required), `missing high-bar/fun-first rule text: ${required}`);
+        assert.ok(content.includes(required), `missing original-threshold/fun-first rule text: ${required}`);
     }
     for (const forbidden of [
+        '意图不算、口嗨不算',
+        '宁可漏判，不可错罚',
+        '已由世界自行消化的局部冲突不算',
+        '未真正实施的越界计划',
+        '实际能力与行动已明确越过三大禁区之一',
         '看起来很离谱即触发',
         '口头威胁也触发',
         '未实施的计划也算越界',
@@ -177,7 +214,7 @@ test('tiandao high-bar tone statically pins boundary examples and derivative pla
         '偿业只是惩罚',
         '戴罪是道德判词',
     ]) {
-        assert.equal(content.includes(forbidden), false, `low-bar or punishment-only text present: ${forbidden}`);
+        assert.equal(content.includes(forbidden), false, `extra caution or punishment-only text present: ${forbidden}`);
     }
 });
 

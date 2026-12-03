@@ -110,6 +110,12 @@ function makeBaseTiandaoWorldBuffer() {
     entry.content = entry.content.slice(0, start) + entry.content.slice(end);
     entry.constant = false;
     entry.ignoreBudget = false;
+    const boardRule = Object.values(world.entries).find(e => Number(e.uid) === 1111);
+    assert.ok(boardRule, 'uid 1111 must exist in the shipped world book');
+    boardRule.content = boardRule.content.replace('（财富榜/声望榜同构；N 用宗名，写全四字段）', '（财富榜/声望榜同构）');
+    const yearEnd = Object.values(world.entries).find(e => Number(e.uid) === 1093);
+    assert.ok(yearEnd, 'uid 1093 must exist in the shipped world book');
+    yearEnd.content = yearEnd.content.replace('\n**状态口径**：开写前先读 stat_data.宗门榜 与本年名册、势力、资源、设施实绩：三榜名次、升降、批语与本宗位置一律按账上现状改写；账上不是第三十七位就不许照抄第三十七位，别宗升降也只按已发生剧情落笔。\n', '');
     // The base file had no trailing newline; the first-round patcher added one.
     const buf = Buffer.from(JSON.stringify(world, null, 4), 'utf8');
     assert.equal(crypto.createHash('sha256').update(buf).digest('hex'), BASE_WORLD_SHA256,
@@ -696,9 +702,13 @@ test('e2e: upgraded base seed pool migrates before registration and the new acco
         const entry = worldUid948(JSON.parse(fs.readFileSync(accountWorld, 'utf8')));
         assert.equal(entry.constant, true, 'new account must receive the constant tiandao ruler');
         assert.equal(entry.ignoreBudget, true, 'new account must receive the budget-exempt tiandao ruler');
-        assert.match(entry.content, /天道不为审判或扫兴，只为世界接住极大想象力：意图不算、口嗨不算/);
-        assert.match(entry.content, /宁可漏判，不可错罚/);
-        assert.match(entry.content, /口头威胁、未真正实施的越界计划，均不触发/);
+        assert.match(entry.content, /唯有触犯以下【三大绝对禁区】，方会激活【天道纠正机制】：/);
+        assert.match(entry.content, /普通「俺寻思」、玩梗、奇葩产业、局部乌龙、钻制度空子照常成立，世界自行圆回，不触发天道纠正/);
+        assert.match(entry.content, /唯有触犯上述三大绝对禁区，才启动天道纠正/);
+        assert.match(entry.content, /触发后把后果写成世界接招的大冲突/);
+        assert.doesNotMatch(entry.content, /意图不算、口嗨不算/);
+        assert.doesNotMatch(entry.content, /宁可漏判，不可错罚/);
+        assert.doesNotMatch(entry.content, /未真正实施的越界计划/);
         assert.match(entry.content, /【偿业：天道不收钱】/);
         assert.match(entry.content, /偿业不是受罚或交作业，而是越界冲突后重新谈世界怎么继续/);
         assert.match(entry.content, /补偿受灾者、封存越界力、立契受枷/);
@@ -825,14 +835,20 @@ test('reconcile: unchanged prior-release world payload migrates; existing user b
     const entry = worldUid948(migrated);
     assert.equal(entry.constant, true);
     assert.equal(entry.ignoreBudget, true);
-    assert.match(entry.content, /天道不为审判或扫兴，只为世界接住极大想象力：意图不算、口嗨不算/);
-    assert.match(entry.content, /宁可漏判，不可错罚/);
-    assert.match(entry.content, /口头威胁、未真正实施的越界计划，均不触发/);
+    assert.match(entry.content, /唯有触犯以下【三大绝对禁区】，方会激活【天道纠正机制】/);
+    assert.match(entry.content, /本条常驻只供每轮衡量是否越界，不等于已经触发/);
+    assert.match(entry.content, /普通「俺寻思」、玩梗、奇葩产业、局部乌龙、钻制度空子照常成立，世界自行圆回，不触发天道纠正/);
+    assert.match(entry.content, /唯有触犯上述三大绝对禁区，才启动天道纠正/);
     assert.match(entry.content, /【偿业：天道不收钱】/);
     assert.match(entry.content, /偿业不是受罚或交作业，而是越界冲突后重新谈世界怎么继续/);
     assert.match(entry.content, /补偿受灾者、封存越界力、立契受枷/);
     assert.match(entry.content, /封存物可成为后续钥匙/);
     assert.match(entry.content, /若世界意志围剿仍压不住玩家，才把 状态 改成 '天命之子'/);
+    assert.doesNotMatch(entry.content, /天道不为审判或扫兴，只为世界接住极大想象力/);
+    assert.doesNotMatch(entry.content, /意图不算、口嗨不算/);
+    assert.doesNotMatch(entry.content, /宁可漏判，不可错罚/);
+    assert.doesNotMatch(entry.content, /未真正实施的越界计划/);
+    assert.doesNotMatch(entry.content, /实际能力与行动已明确越过/);
     assert.doesNotMatch(entry.content, /破财消灾：灵石可缓和，不可抹账/);
     assert.doesNotMatch(entry.content, /stat_data\.天道\.缓和/);
 

@@ -22,13 +22,17 @@ const MANIFEST = path.join(ROOT, 'apps/server/default/_seed/.seed-manifest.json'
 const WORLD_REL = 'worlds/我没想当掌门啊｜世界书 v1.8.json';
 const CHECK = process.argv.includes('--check');
 const TIANDAO_UID = 948;
+const BOARD_RULE_UID = 1111;
+const YEAR_END_RANKING_UID = 1093;
+const BOARD_WRITE_OLD = "_.set('stat_data.宗门榜.实力榜.N',{'名','势','变','注'})（财富榜/声望榜同构）";
+const BOARD_WRITE_NEW = "_.set('stat_data.宗门榜.实力榜.N',{'名','势','变','注'})（财富榜/声望榜同构；N 用宗名，写全四字段）";
+const YEAR_END_STATE_NOTE = '**状态口径**：开写前先读 stat_data.宗门榜 与本年名册、势力、资源、设施实绩：三榜名次、升降、批语与本宗位置一律按账上现状改写；账上不是第三十七位就不许照抄第三十七位，别宗升降也只按已发生剧情落笔。';
 const RULE_MARK = '【哨戒落账：常驻尺，不等于已触发】';
 const FINAL_ANCHOR = '【终极造化：降伏天道，至高自由】';
-const PRINCIPLE_ANCHOR = '唯有触犯以下【三大绝对禁区】，方会激活【天道纠正机制】：';
-const HIGH_BAR_PRINCIPLE = '天道不为审判或扫兴，只为世界接住极大想象力：意图不算、口嗨不算、已由世界自行消化的局部冲突不算；宁可漏判，不可错罚。';
+const LEGACY_HIGH_BAR_PRINCIPLE = '天道不为审判或扫兴，只为世界接住极大想象力：意图不算、口嗨不算、已由世界自行消化的局部冲突不算；宁可漏判，不可错罚。';
 
 const INSERT = `${RULE_MARK}
-本条常驻只为让叙事者每轮衡量是否越界，不等于已经触发。普通「俺寻思」、荒诞产业、钻空子、玩梗、口头威胁、未真正实施的越界计划，均不触发；能由世界自我修正、圆成喜剧、新事件或新规矩的局部冲突，先让世界接住。只有实际能力与行动已明确越过三大禁区之一，才宣布触发；即便触发，也先让具体角色、势力或异象接招，写成新的冲突与戏，不写“你违规了，系统处罚你”。触发当轮必须写清是哪条禁区、阶段一如何真实落地（断市、通缉、陌生修士敌视、公署施压，核心亲信除外），并用 _.set 落账，不许只提名词：
+本条常驻只供每轮衡量是否越界，不等于已经触发。普通「俺寻思」、玩梗、奇葩产业、局部乌龙、钻制度空子照常成立，世界自行圆回，不触发天道纠正；唯有触犯上述三大绝对禁区，才启动天道纠正。触发后把后果写成世界接招的大冲突：写清是哪条禁区、阶段一如何真实落地（断市、通缉、陌生修士敌视、公署施压，核心亲信除外），并用 _.set 落账，不许只提名词：
 _.set('stat_data.天道',{'状态':'青州皆敌','事由':'<具体禁区>','起':<触发日>,'案':'D<触发日>-<短名>'});
 若 stat_data.天道.案 仍是同一场，禁止重复宣布、重复结算。若世界意志围剿仍压不住玩家，才把 状态 改成 '天命之子' 并写出七日保护期与巅峰对决倒计时；未越红线则保持 '平静'。
 
@@ -40,11 +44,7 @@ _.set('stat_data.天道',{'状态':'青州皆敌','事由':'<具体禁区>','起
 
 function patchTiandaoContent(content) {
     let next = String(content);
-    if (!next.includes(HIGH_BAR_PRINCIPLE)) {
-        const hits = next.split(PRINCIPLE_ANCHOR).length - 1;
-        if (hits !== 1) throw new Error(`tiandao principle anchor expected exactly once, found ${hits}`);
-        next = next.replace(PRINCIPLE_ANCHOR, `${HIGH_BAR_PRINCIPLE}\n${PRINCIPLE_ANCHOR}`);
-    }
+    next = next.replace(`${LEGACY_HIGH_BAR_PRINCIPLE}\n`, '').replace(LEGACY_HIGH_BAR_PRINCIPLE, '');
 
     const start = next.indexOf(RULE_MARK);
     const end = next.indexOf(FINAL_ANCHOR);
@@ -54,6 +54,23 @@ function patchTiandaoContent(content) {
         return next.slice(0, start) + INSERT + next.slice(end);
     }
     return next.slice(0, end) + INSERT + next.slice(end);
+}
+
+function patchBoardRuleContent(content) {
+    const text = String(content);
+    if (text.includes(BOARD_WRITE_NEW)) return text;
+    const hits = text.split(BOARD_WRITE_OLD).length - 1;
+    if (hits !== 1) throw new Error(`board write rule expected exactly once, found ${hits}`);
+    return text.replace(BOARD_WRITE_OLD, BOARD_WRITE_NEW);
+}
+
+function patchYearEndRankingContent(content) {
+    const text = String(content);
+    if (text.includes(YEAR_END_STATE_NOTE)) return text;
+    const anchor = '**在场**：许三愿、季无算、`{掌门名}`、聂清规\n\n**正文**：';
+    const hits = text.split(anchor).length - 1;
+    if (hits !== 1) throw new Error(`year-end ranking anchor expected exactly once, found ${hits}`);
+    return text.replace(anchor, `**在场**：许三愿、季无算、\`{掌门名}\`、聂清规\n\n${YEAR_END_STATE_NOTE}\n\n**正文**：`);
 }
 
 function patchIndex(indexSource) {
@@ -101,6 +118,39 @@ function patchIndex(indexSource) {
         const oldReturn = "    return `【主线：${a ? `${a.arc}·${a.phase}` : '本年无事'}｜待回话：${due}${ev}${dutySeg}${wireSeg}${packSeg}${sectIds ? `｜山门事：${sectIds}` : ''}${flags.length ? `｜${flags.join('·')}` : ''}】`;";
         const newReturn = "    return `【主线：${a ? `${a.arc}·${a.phase}` : '本年无事'}｜待回话：${due}${ev}${dutySeg}${wireSeg}${packSeg}${tdSeg}${sectIds ? `｜山门事：${sectIds}` : ''}${flags.length ? `｜${flags.join('·')}` : ''}】`;";
         replaceOnce(oldReturn, newReturn, 'gateLine injects active tiandao state');
+    }
+
+    if (!idx.includes("const boardKey = seg[0] === '宗门榜'")) {
+        replaceOnce(
+            '    const spec = ARRAY_KEY_SPEC[seg[0]];',
+            "    const boardKey = seg[0] === '宗门榜' && ['实力榜', '财富榜', '声望榜'].includes(seg[1]) ? seg[1] : '';\n"
+            + "    let spec = ARRAY_KEY_SPEC[seg[0]], listHost = sd, listKey = seg[0], keyPos = 1;\n"
+            + '    if (boardKey) {\n'
+            + "        spec = { field: '名', norm: s => String(s || '').trim() };\n"
+            + "        sd['宗门榜'] = sd['宗门榜'] && typeof sd['宗门榜'] === 'object' ? sd['宗门榜'] : {};\n"
+            + "        listHost = sd['宗门榜'];\n"
+            + '        listKey = boardKey;\n'
+            + '        keyPos = 2;\n'
+            + '    }',
+            'applySetLine prepares nested sect-board rows',
+        );
+        replaceOnce(
+            '    if (spec && seg.length >= 2) {\n'
+            + '        if (!Array.isArray(sd[seg[0]])) sd[seg[0]] = objArr(sd[seg[0]]);\n'
+            + '        const list = sd[seg[0]];\n'
+            + '        const rawIdx = seg[1];',
+            '    if (spec && seg.length > keyPos) {\n'
+            + '        if (!Array.isArray(listHost[listKey])) listHost[listKey] = objArr(listHost[listKey]);\n'
+            + '        const list = listHost[listKey];\n'
+            + '        const rawIdx = seg[keyPos];',
+            'applySetLine resolves nested sect-board arrays',
+        );
+        replaceOnce('if (seg.length === 2 && v &&', 'if (seg.length === keyPos + 1 && v &&', 'applySetLine numeric-row readdressing uses key position');
+        replaceOnce('if (seg.length === 2) {', 'if (seg.length === keyPos + 1) {', 'applySetLine row merge uses key position');
+        replaceOnce('const rest = seg.slice(2).map(k => normSubKey(seg[0], k));', 'const rest = seg.slice(keyPos + 1).map(k => normSubKey(seg[0], k));', 'applySetLine deep row fields use key position');
+    }
+    if (!idx.includes("const boardKey = seg[0] === '宗门榜'") || !idx.includes('const rawIdx = seg[keyPos];')) {
+        throw new Error('sect-board applySetLine patch incomplete');
     }
 
     for (const retired of [oldInit, oldNormalizeTail, 'mitigated', 'stat_data.天道.缓和']) {
@@ -153,6 +203,11 @@ embeddedEntry.content = patchTiandaoContent(String(embeddedEntry.content ?? ''))
 embeddedEntry.constant = true;
 embeddedEntry.extensions ??= {};
 embeddedEntry.extensions.ignore_budget = true;
+const embeddedBoardRule = card.data.character_book.entries.find(e => Number(e.id) === BOARD_RULE_UID);
+const embeddedYearEndRanking = card.data.character_book.entries.find(e => Number(e.id) === YEAR_END_RANKING_UID);
+if (!embeddedBoardRule || !embeddedYearEndRanking) throw new Error('embedded ranking entries missing');
+embeddedBoardRule.content = patchBoardRuleContent(String(embeddedBoardRule.content ?? ''));
+embeddedYearEndRanking.content = patchYearEndRankingContent(String(embeddedYearEndRanking.content ?? ''));
 
 card.data.extensions.card_app.files['index.js'] = patchIndex(String(card.data.extensions.card_app.files['index.js'] ?? ''));
 const idx = card.data.extensions.card_app.files['index.js'];
@@ -171,6 +226,13 @@ seedEntry.content = patchTiandaoContent(String(seedEntry.content ?? ''));
 seedEntry.constant = true;
 seedEntry.ignoreBudget = true;
 if (seedEntry.content !== embeddedEntry.content) throw new Error('embedded/seed tiandao contents diverged');
+const seedBoardRule = Object.values(world.entries ?? {}).find(e => Number(e.uid) === BOARD_RULE_UID);
+const seedYearEndRanking = Object.values(world.entries ?? {}).find(e => Number(e.uid) === YEAR_END_RANKING_UID);
+if (!seedBoardRule || !seedYearEndRanking) throw new Error('seed ranking entries missing');
+seedBoardRule.content = patchBoardRuleContent(String(seedBoardRule.content ?? ''));
+seedYearEndRanking.content = patchYearEndRankingContent(String(seedYearEndRanking.content ?? ''));
+if (seedBoardRule.content !== embeddedBoardRule.content) throw new Error('embedded/seed board rule contents diverged');
+if (seedYearEndRanking.content !== embeddedYearEndRanking.content) throw new Error('embedded/seed year-end ranking contents diverged');
 const worldText = JSON.stringify(world, null, 4) + '\n';
 const manifestText = syncManifest(worldText);
 
@@ -187,11 +249,14 @@ console.log('tiandao patch markers:', {
     constant: embeddedEntry.constant === true && seedEntry.constant === true,
     ignoreBudget: embeddedEntry.extensions?.ignore_budget === true && seedEntry.ignoreBudget === true,
     compensation: embeddedEntry.content.includes('【偿业：天道不收钱】'),
-    highBar: embeddedEntry.content.includes(HIGH_BAR_PRINCIPLE),
+    legacyHighBarRemoved: !embeddedEntry.content.includes(LEGACY_HIGH_BAR_PRINCIPLE),
+    originalThreeForbiddenZones: embeddedEntry.content.includes('唯有触犯以下【三大绝对禁区】，方会激活【天道纠正机制】：'),
     funFirstCompensation: embeddedEntry.content.includes('封存物可成为后续钥匙'),
     noSpiritStoneCounter: !embeddedEntry.content.includes('stat_data.天道.缓和') && !idx.includes('mitigated'),
     chosenOneCondition: embeddedEntry.content.includes('若世界意志围剿仍压不住玩家，才把 状态 改成 \'天命之子\''),
     indexTiandao: idx.includes('tiandao: sd[\'天道\']'),
     gate: idx.includes('｜天道:'),
+    boardNameAddressing: idx.includes("const boardKey = seg[0] === '宗门榜'") && embeddedBoardRule.content.includes('N 用宗名，写全四字段'),
+    yearEndReadsState: embeddedYearEndRanking.content.includes(YEAR_END_STATE_NOTE),
     manifestSynced: JSON.parse(manifestText).payload[WORLD_REL].sha256 === crypto.createHash('sha256').update(worldText, 'utf8').digest('hex'),
 });
