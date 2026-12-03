@@ -3,7 +3,7 @@
 // 用于「卡绑面板」列表:当前会话卡没声明 card_app → 不挂入口,
 // 不拿别卡应用冒充。
 import { apiGet } from './client';
-import { cardData, getCharacter } from './characters';
+import { cardData, loadCharDoc } from './characters';
 
 export interface CardAppInfo {
     /** 卡声明了 card_app 且 manifest 通过服务端校验。 */
@@ -34,7 +34,7 @@ export function cardAppInfo(charDir: string): Promise<CardAppInfo> {
             let name = pickName(r.manifest);
             if (!name) {
                 try {
-                    const doc = await getCharacter(charDir);
+                    const doc = await loadCharDoc(charDir);
                     const ca = cardData(doc).extensions?.card_app;
                     name = pickName(ca && typeof ca === 'object' ? ca as Record<string, unknown> : undefined);
                 } catch { /* 名取不到 → undefined */ }

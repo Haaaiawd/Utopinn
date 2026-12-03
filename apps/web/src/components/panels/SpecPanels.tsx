@@ -17,7 +17,7 @@ import { MessageIframe } from '../../cardapp/MessageIframe';
 import { extractFrontendBlocks } from '../../cardapp/messageFrame';
 import { undockFrame, useDockedFrames } from '../../cardapp/msgframeDock';
 import { ApiError } from '../../api/client';
-import { cardData, getCharacter } from '../../api/characters';
+import { cardData, loadCharDoc } from '../../api/characters';
 import { getChat } from '../../api/chats';
 import { getGroupChat } from '../../api/groups';
 import { getMvuState, resettleMvu, settleMvu, type MvuTarget } from '../../api/mvu';
@@ -670,7 +670,7 @@ export function LorePanel() {
     const s = useShell();
     const cKey = chatKey(s.chat);
     const cardLore = useRemote(s.live && s.chat?.charDir ? `lore-panel:${s.chat.charDir}` : null, async () => {
-        const doc = await getCharacter(s.chat!.charDir);
+        const doc = await loadCharDoc(s.chat!.charDir);
         const worldName = cardData(doc).extensions?.world;
         if (typeof worldName !== 'string' || !worldName.trim()) return { worldName: null, entries: [] as { uid: string; title: string; constant: boolean; order: number }[] };
         const w = await getWorld(worldName.trim());

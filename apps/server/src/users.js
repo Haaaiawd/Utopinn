@@ -26,6 +26,7 @@ import { filterValidIpPatterns, getIpFromRequest } from './express-common.js';
 import { extensionsEnabledFeatureGuard } from './endpoints/extensions.js';
 import { getStorageEngine } from './storage/index.js';
 import { resolveSharedLibraryFilePath } from './services/shared-library.js';
+import { stripCharacterMetadata } from './character-card-parser.js';
 import { ENGINE_META_ENTRY, ENGINE_DUMP_ENTRY } from './storage/engine-backup-entries.js';
 
 export const KEY_PREFIX = 'user:';
@@ -1790,14 +1791,27 @@ router.use('/characters/*', async (req, res) => {
         if (!isPathUnderParent(directory, path.resolve(fullPath))) {
             return res.sendStatus(403);
         }
-        if (fs.existsSync(fullPath)) {
+        // display=1 is strictly an image-rendering representation: card PNGs
+        // keep their pixel/chunk bytes but drop embedded chara/ccv3 metadata.
+        // The canonical file URL remains unchanged for export/import clients.
+        const serveFile = (absolutePath, root) => {
             invalidateFirefoxCache(filePath, req, res);
-            return res.sendFile(filePath, { root: directory });
+            if (req.query?.display === '1' && path.extname(absolutePath).toLowerCase() === '.png') {
+                try {
+                    res.setHeader('Content-Type', 'image/png');
+                    return res.send(stripCharacterMetadata(fs.readFileSync(absolutePath)));
+                } catch {
+                    // Corrupt/nonstandard PNGs fall back to the canonical bytes.
+                }
+            }
+            return res.sendFile(absolutePath, { root });
+        };
+        if (fs.existsSync(fullPath)) {
+            return serveFile(fullPath, directory);
         }
         const sharedPath = resolveSharedLibraryFilePath(req.user.directories, filePath);
         if (sharedPath) {
-            invalidateFirefoxCache(filePath, req, res);
-            return res.sendFile(path.basename(sharedPath), { root: path.dirname(sharedPath) });
+            return serveFile(sharedPath, path.dirname(sharedPath));
         }
         return res.sendStatus(404);
     } catch (error) {

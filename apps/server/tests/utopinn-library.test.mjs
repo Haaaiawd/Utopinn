@@ -248,6 +248,53 @@ test('GET /characters/:charDir — card doc; 404 on missing; 400 on unsafe', asy
     assert.ok(unsafe.body.error);
 });
 
+
+test('GET/PATCH ?view=summary — 省略重载荷但完整写回卡档', async () => {
+    const heavyCard = {
+        spec: 'chara_card_v2', spec_version: '2.0',
+        data: {
+            name: 'Heavy', description: 'before', first_mes: 'hi',
+            character_book: { name: 'b', extensions: {}, entries: [{ content: 'one' }, { content: 'two' }] },
+            extensions: {
+                world: 'GlobalBook',
+                card_app: { enabled: true, entry: 'index.html', files: { 'index.html': '<html>app</html>', 'app.js': 'console.log(1)' } },
+                tavern_helper: { scripts: [{ type: 'script', name: 'desk', content: 'window.x=1'.repeat(100) }] },
+                TavernHelper_scripts: [{ type: 'script', name: 'desk', content: 'window.x=1'.repeat(100) }],
+            },
+        },
+    };
+    fs.writeFileSync(path.join(dirs.characters, 'Heavy.png'), writeCardToPng(new Uint8Array(PNG_1PX), JSON.stringify(heavyCard)));
+
+    const full = await api('/api/utopinn/characters/Heavy');
+    assert.equal(full.status, 200);
+    assert.equal(full.body.data.extensions.card_app.files['index.html'], '<html>app</html>');
+    assert.equal(full.body.data.character_book.entries.length, 2);
+
+    const summary = await api('/api/utopinn/characters/Heavy?view=summary');
+    assert.equal(summary.status, 200);
+    assert.equal(summary.body.utopinn_summary.cardAppFiles, 2);
+    assert.equal(summary.body.utopinn_summary.characterBookEntries, 2);
+    assert.equal(summary.body.utopinn_summary.tavernHelperScripts, 2);
+    assert.equal(summary.body.data.extensions.card_app.files, undefined);
+    assert.equal(summary.body.data.character_book.entries, undefined);
+    assert.equal(summary.body.data.extensions.tavern_helper.scripts[0].content, undefined);
+    assert.equal(typeof summary.body.data.extensions.tavern_helper.scripts[0].contentBytes, 'number');
+    assert.equal(summary.body.data.extensions.world, 'GlobalBook');
+
+    const patched = await api('/api/utopinn/characters/Heavy?view=summary', {
+        method: 'PATCH', body: { description: 'after' },
+    });
+    assert.equal(patched.status, 200);
+    assert.equal(patched.body.data.description, 'after');
+    assert.equal(patched.body.utopinn_summary.cardAppFiles, 2);
+
+    const reread = JSON.parse(readCardFromPng(new Uint8Array(fs.readFileSync(path.join(dirs.characters, 'Heavy.png')))));
+    assert.equal(reread.data.description, 'after');
+    assert.equal(reread.data.extensions.card_app.files['app.js'], 'console.log(1)');
+    assert.equal(reread.data.character_book.entries.length, 2);
+    assert.ok(reread.data.extensions.tavern_helper.scripts[0].content.length > 100);
+});
+
 // ---------- Chats ----------
 
 test('GET /characters/:charDir/chats — chat metadata list', async () => {

@@ -8,7 +8,7 @@ import { useMemo, useRef, useState } from 'react';
 import { useShell } from '../../kernel/context';
 import { useI18n } from '../../i18n';
 import { Icon, type IconName } from '../Icon';
-import { cardData, charImageUrl, deleteCharacter, duplicateCharacter, installCharacter, loadCharDoc, renameCharacter, replaceCharacterAvatar } from '../../api/characters';
+import { cardData, charImageUrl, deleteCharacter, duplicateCharacter, embeddedBookEntriesCount, installCharacter, loadCharDoc, renameCharacter, replaceCharacterAvatar } from '../../api/characters';
 import { builtinCoverSrc } from '../../api/personas';
 import { listChatsForChar, type CharChatItem } from '../../api/chats';
 import { getRegexFullView } from '../../api/regex';
@@ -86,9 +86,7 @@ export function CharView() {
     const greeting = typeof data.first_mes === 'string' ? data.first_mes.trim() : '';
     const ext = data.extensions ?? {};
     const boundWorld = typeof ext.world === 'string' && ext.world ? ext.world : '';
-    const book = data.character_book as { entries?: unknown } | undefined;
-    const bookEntries = Array.isArray(book?.entries) ? book.entries.length
-        : book?.entries && typeof book.entries === 'object' ? Object.keys(book.entries).length : 0;
+    const bookEntries = embeddedBookEntriesCount(docR.data);
 
     /* 辅书层:settings.world_info.charLore 里本卡条目的 extraBooks。 */
     const extraBooks = useMemo<string[]>(() => {
@@ -394,7 +392,7 @@ export function CharView() {
                     <div className="flex items-start gap-5">
                         <div className="relative shrink-0 overflow-hidden rounded-[14px] border border-[color:var(--border-hairline)] bg-[color:var(--bg-surface)] h-48 w-32 mob:h-36 mob:w-24" style={{ boxShadow: 'var(--shadow-card)' }}>
                             {card?.avatar ? (
-                                <img src={`${charImageUrl(card.avatar)}${coverNonce ? `?v=${coverNonce}` : ''}`} alt={name} className="h-full w-full object-cover" onError={charImgFallback} data-cover-key={dir} />
+                                <img src={`${charImageUrl(card.avatar)}${coverNonce ? `&v=${coverNonce}` : ''}`} alt={name} className="h-full w-full object-cover" onError={charImgFallback} data-cover-key={dir} />
                             ) : (
                                 <img src={builtinCoverSrc(dir)} alt="" className="h-full w-full object-cover" onError={charImgFallback} data-cover-key={dir} />
                             )}

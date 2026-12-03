@@ -27,7 +27,7 @@ export function parsePngChunks(buf: Uint8Array): PngChunk[] {
     while (off + 12 <= buf.length) {
         const len = dv.getUint32(off);
         const name = String.fromCharCode(buf[off + 4]!, buf[off + 5]!, buf[off + 6]!, buf[off + 7]!);
-        chunks.push({ name, data: buf.slice(off + 8, off + 8 + len) });
+        chunks.push({ name, data: buf.subarray(off + 8, off + 8 + len) });
         off += 12 + len;
         if (name === 'IEND') break;
     }
@@ -118,15 +118,39 @@ export function encodeTextChunk(keyword: string, text: string): PngChunk {
 
 // ---------- base64(无 Buffer 环境) ----------
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const B64_CODES = new Uint8Array(64);
+for (let i = 0; i < 64; i++) B64_CODES[i] = B64.charCodeAt(i);
+const EQ_CODE = '='.charCodeAt(0);
+
 export function u8ToBase64(u8: Uint8Array): string {
-    let out = '';
-    for (let i = 0; i < u8.length; i += 3) {
-        const a = u8[i]!, b = u8[i + 1], c = u8[i + 2];
-        out += B64[a >> 2]! + B64[((a & 3) << 4) | ((b ?? 0) >> 4)]!;
-        out += b === undefined ? '=' : B64[((b & 15) << 2) | ((c ?? 0) >> 6)]!;
-        out += c === undefined ? '=' : B64[c & 63]!;
+    // 先写 ASCII 字节再一趟 latin1 decode:大卡元数据是数 MB base64,
+    // 字符串逐段拼接会制造大量中间对象,纯 TS/RN 环境同样吃不消。
+    const fullTriplets = Math.floor(u8.length / 3);
+    const out = new Uint8Array(Math.ceil(u8.length / 3) * 4);
+    let o = 0;
+    let i = 0;
+    for (; i < fullTriplets * 3; i += 3) {
+        const n = (u8[i]! << 16) | (u8[i + 1]! << 8) | u8[i + 2]!;
+        out[o++] = B64_CODES[n >> 18]!;
+        out[o++] = B64_CODES[(n >> 12) & 63]!;
+        out[o++] = B64_CODES[(n >> 6) & 63]!;
+        out[o++] = B64_CODES[n & 63]!;
     }
-    return out;
+    const remaining = u8.length - i;
+    if (remaining === 1) {
+        const a = u8[i]!;
+        out[o++] = B64_CODES[a >> 2]!;
+        out[o++] = B64_CODES[(a & 3) << 4]!;
+        out[o++] = EQ_CODE;
+        out[o++] = EQ_CODE;
+    } else if (remaining === 2) {
+        const a = u8[i]!, b = u8[i + 1]!;
+        out[o++] = B64_CODES[a >> 2]!;
+        out[o++] = B64_CODES[((a & 3) << 4) | (b >> 4)]!;
+        out[o++] = B64_CODES[(b & 15) << 2]!;
+        out[o++] = EQ_CODE;
+    }
+    return tdLatin.decode(out.subarray(0, o));
 }
 const b64rev = new Int16Array(128).fill(-1);
 for (let i = 0; i < 64; i++) b64rev[B64.charCodeAt(i)] = i;
@@ -188,9 +212,13 @@ export function writeCardToPng(image: Uint8Array, cardJson: string): Uint8Array 
     chunks.push(encodeTextChunk('chara', u8ToBase64(te.encode(cardJson))));
     try {
         const v3 = JSON.parse(cardJson);
-        v3.spec = 'chara_card_v3';
-        v3.spec_version = '3.0';
-        chunks.push(encodeTextChunk('ccv3', u8ToBase64(te.encode(JSON.stringify(v3)))));
+        let v3Json = cardJson;
+        if (v3.spec !== 'chara_card_v3' || v3.spec_version !== '3.0') {
+            v3.spec = 'chara_card_v3';
+            v3.spec_version = '3.0';
+            v3Json = JSON.stringify(v3);
+        }
+        chunks.push(encodeTextChunk('ccv3', u8ToBase64(te.encode(v3Json))));
     } catch { /* 非 JSON 输入时跳过 v3,与原实现一致 */ }
     chunks.push(iend);
     return encodePngChunks(chunks);

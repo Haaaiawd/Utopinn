@@ -31,7 +31,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { read as readCharacterCard } from '../character-card-parser.js';
-import { confineRealPath } from '../util.js';
+import { confineRealPath, getConfigValue, MemoryLimitedMap } from '../util.js';
 import { InvalidArgumentError, NotFoundError } from '../storage/errors.js';
 import {
     CHARACTER_FILE_EXTS,
@@ -41,6 +41,50 @@ import {
     resolveCharacterFilePath,
 } from './character-state.js';
 import { ensureEmbeddedWorld } from './embedded-world.js';
+
+
+/**
+ * Parsed-card payload cache (raw JSON text, not mutable object graphs).
+ * Card reads otherwise pay PNG extraction + base64 decode on every card page,
+ * chat open, regex projection, delete cascade scan, and generation. Keying by
+ * path + size + mtime/ctime makes atomic replacement an automatic invalidation;
+ * callers still JSON.parse their own immutable input text, so mutation of the
+ * returned card object can never poison another reader.
+ */
+let characterPayloadCache = null;
+function getCharacterPayloadCache() {
+    if (!characterPayloadCache) {
+        let capacity = '100mb';
+        try { capacity = getConfigValue('performance.memoryCacheCapacity', '100mb'); } catch { /* tests importing before config init */ }
+        characterPayloadCache = new MemoryLimitedMap(capacity);
+    }
+    return characterPayloadCache;
+}
+const characterPayloadInflight = new Map();
+
+async function readCharacterPayloadCached(filePath, loader) {
+    let stat = null;
+    try {
+        stat = await fs.promises.stat(filePath);
+    } catch {
+        return loader();
+    }
+    const key = `carddoc-v1:${filePath}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+    const hit = getCharacterPayloadCache().get(key);
+    if (typeof hit === 'string') return hit;
+    let pending = characterPayloadInflight.get(key);
+    if (!pending) {
+        pending = Promise.resolve()
+            .then(loader)
+            .then((text) => {
+                if (typeof text === 'string') getCharacterPayloadCache().set(key, text);
+                return text;
+            })
+            .finally(() => characterPayloadInflight.delete(key));
+        characterPayloadInflight.set(key, pending);
+    }
+    return pending;
+}
 
 /** Shared pool root directory name (instance-level, not per-user). */
 export const SHARED_LIBRARY_DIRNAME = '_library';
@@ -168,15 +212,15 @@ export async function loadCharacterDocFromDir(dir, charDir) {
     for (const ext of ['.png', '.webp']) {
         const filePath = path.join(dir, `${charDir}${ext}`);
         try {
-            const raw = await fs.promises.readFile(filePath);
-            return { card: JSON.parse(readCharacterCard(raw)), source: { kind: 'image', filePath, ext } };
+            const text = await readCharacterPayloadCached(filePath, async () => readCharacterCard(await fs.promises.readFile(filePath)));
+            return { card: JSON.parse(text), source: { kind: 'image', filePath, ext } };
         } catch {
             // ext missing or file carries no card data → next candidate
         }
     }
     try {
         const filePath = path.join(dir, `${charDir}.json`);
-        const raw = await fs.promises.readFile(filePath, 'utf8');
+        const raw = await readCharacterPayloadCached(filePath, () => fs.promises.readFile(filePath, 'utf8'));
         return { card: JSON.parse(raw), source: { kind: 'json', filePath } };
     } catch {
         return { card: null, source: null };
@@ -197,8 +241,8 @@ export async function loadSharedCharacterDoc(directories, charDir) {
         const filePath = fs.existsSync(lexical) ? confineRealPath(dir, lexical) : null;
         if (!filePath) continue;
         try {
-            const raw = await fs.promises.readFile(filePath);
-            return { card: JSON.parse(readCharacterCard(raw)), source: { kind: 'image', filePath, ext } };
+            const text = await readCharacterPayloadCached(filePath, async () => readCharacterCard(await fs.promises.readFile(filePath)));
+            return { card: JSON.parse(text), source: { kind: 'image', filePath, ext } };
         } catch {
             // no card data → next candidate
         }
@@ -207,7 +251,7 @@ export async function loadSharedCharacterDoc(directories, charDir) {
     const jsonPath = fs.existsSync(lexicalJson) ? confineRealPath(dir, lexicalJson) : null;
     if (!jsonPath) return { card: null, source: null };
     try {
-        const raw = await fs.promises.readFile(jsonPath, 'utf8');
+        const raw = await readCharacterPayloadCached(jsonPath, () => fs.promises.readFile(jsonPath, 'utf8'));
         return { card: JSON.parse(raw), source: { kind: 'json', filePath: jsonPath } };
     } catch {
         return { card: null, source: null };
