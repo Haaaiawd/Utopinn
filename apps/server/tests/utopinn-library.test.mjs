@@ -308,6 +308,12 @@ test('GET /presets — apiId validation + list', async () => {
     const bad = await api('/api/utopinn/presets?apiId=bogus');
     assert.equal(bad.status, 400);
     assert.match(bad.body.error, /apiId/);
+
+    const withDocs = await api('/api/utopinn/presets?apiId=openai&includeDocs=1');
+    assert.equal(withDocs.status, 200);
+    assert.equal(withDocs.body.total, 1);
+    assert.equal(withDocs.body.items[0].name, 'Default');
+    assert.equal(withDocs.body.items[0].doc.openai_model, 'gpt-test');
 });
 
 test('GET /presets/:name — doc; 404 missing', async () => {
@@ -335,6 +341,21 @@ test('GET /worlds — list + doc + 404', async () => {
 
     const missing = await api('/api/utopinn/worlds/ghost');
     assert.equal(missing.status, 404);
+
+    await getWorldInfoRepo().save(HANDLE, 'ETagBook', { entries: { '0': { uid: 0, content: 'Before' } } });
+    const first = await fetch(`${BASE}/api/utopinn/worlds/ETagBook`);
+    const etag = first.headers.get('etag');
+    assert.equal(first.status, 200);
+    assert.ok(etag);
+    const revalidated = await fetch(`${BASE}/api/utopinn/worlds/ETagBook`, { headers: { 'if-none-match': etag } });
+    assert.equal(revalidated.status, 304);
+    await revalidated.arrayBuffer();
+    const changed = await getWorldInfoRepo().get(HANDLE, 'ETagBook');
+    changed.entries['0'].content = 'After';
+    await getWorldInfoRepo().save(HANDLE, 'ETagBook', changed);
+    const afterWrite = await fetch(`${BASE}/api/utopinn/worlds/ETagBook`, { headers: { 'if-none-match': etag } });
+    assert.equal(afterWrite.status, 200);
+    assert.equal((await afterWrite.json()).doc.entries['0'].content, 'After');
 });
 
 // ---------- Personas ----------

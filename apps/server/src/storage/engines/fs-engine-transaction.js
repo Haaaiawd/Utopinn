@@ -593,6 +593,43 @@ function registerPresetHandler(tx) {
     });
 }
 
+const worldListMetaCache = new Map();
+
+function worldListFingerprint(stat) {
+    return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+}
+
+function readWorldListMeta(fp) {
+    let stat;
+    try {
+        stat = fs.statSync(fp, { bigint: true });
+    } catch {
+        worldListMetaCache.delete(fp);
+        return { name: '', extensions: {} };
+    }
+    const fingerprintValue = worldListFingerprint(stat);
+    const cached = worldListMetaCache.get(fp);
+    if (cached?.fingerprint === fingerprintValue) return cached.meta;
+
+    let parsed = null;
+    try {
+        parsed = JSON.parse(fs.readFileSync(fp, 'utf-8'));
+    } catch {
+        parsed = null;
+    }
+    const safeParsed = (_.isObjectLike(parsed) && !Array.isArray(parsed)) ? parsed : {};
+    const extensions = _.isObjectLike(safeParsed.extensions) && !Array.isArray(safeParsed.extensions)
+        ? safeParsed.extensions
+        : {};
+    const meta = { name: safeParsed.name || '', extensions };
+    worldListMetaCache.set(fp, { fingerprint: fingerprintValue, meta });
+    return meta;
+}
+
+function invalidateWorldListMeta(fp) {
+    worldListMetaCache.delete(fp);
+}
+
 function registerWorldInfoHandler(tx) {
     const worldsDir = (handle) => tx._directoriesByHandle(handle).worlds;
 
@@ -654,6 +691,7 @@ function registerWorldInfoHandler(tx) {
             if (!fp) throw new Error(`world put: invalid name ${key.name}`);
             fs.mkdirSync(path.dirname(fp), { recursive: true });
             writeFileAtomic(fp, JSON.stringify(record.doc, null, 4));
+            invalidateWorldListMeta(fp);
         },
         delete(key) {
             const filename = resolveCanonicalFilename(key);
@@ -661,6 +699,7 @@ function registerWorldInfoHandler(tx) {
             const fp = path.join(worldsDir(key.handle), filename);
             if (!fs.existsSync(fp)) return false;
             fs.unlinkSync(fp);
+            invalidateWorldListMeta(fp);
             return true;
         },
         list(filter) {
@@ -669,26 +708,21 @@ function registerWorldInfoHandler(tx) {
             const entries = fs.readdirSync(dir, { withFileTypes: true })
                 .filter((e) => e.isFile() && path.extname(e.name).toLowerCase() === '.json')
                 .sort((a, b) => a.name.localeCompare(b.name));
+            const seen = new Set();
             const out = [];
             for (const entry of entries) {
                 const fp = path.join(dir, entry.name);
-                let parsed = null;
-                try {
-                    const raw = fs.readFileSync(fp, 'utf-8');
-                    parsed = JSON.parse(raw);
-                } catch {
-                    parsed = null;
-                }
+                seen.add(fp);
+                const meta = readWorldListMeta(fp);
                 const fileNameWithoutExt = path.parse(entry.name).name;
-                const safeParsed = (_.isObjectLike(parsed) && !Array.isArray(parsed)) ? parsed : {};
-                const extensions = _.isObjectLike(safeParsed.extensions) && !Array.isArray(safeParsed.extensions)
-                    ? safeParsed.extensions
-                    : {};
                 out.push({
                     key: { kind: 'world', handle: filter.handle, name: fileNameWithoutExt },
-                    name: safeParsed.name || fileNameWithoutExt,
-                    extensions,
+                    name: meta.name || fileNameWithoutExt,
+                    extensions: structuredClone(meta.extensions),
                 });
+            }
+            for (const cachedPath of worldListMetaCache.keys()) {
+                if (path.dirname(cachedPath) === dir && !seen.has(cachedPath)) worldListMetaCache.delete(cachedPath);
             }
             return out;
         },

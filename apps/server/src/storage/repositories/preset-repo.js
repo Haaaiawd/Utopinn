@@ -154,12 +154,12 @@ export class PresetRepo {
     // this in a single withTransaction means SQL engines reuse one connection
     // and FS mode opens each file once instead of round-tripping through the
     // Repo. Sorted by name ASC to match FS readdir's default presentation.
-    async listWithDocs(handle, apiId) {
+    async listWithDocs(handle, apiId, { fresh = false } = {}) {
         const dirKey = PRESET_FOLDER_BY_API_ID[apiId];
         if (!dirKey) throw new Error(`PresetRepo.listWithDocs: invalid apiId ${apiId}`);
         const cacheKey = this._docsCacheKey(handle, apiId);
         const hit = this._docsCache.get(cacheKey);
-        if (hit && hit.expiresAt > Date.now()) return hit.docs;
+        if (!fresh && hit && hit.expiresAt > Date.now()) return hit.docs;
         return this._engine.withTransaction(handle, async (tx) => {
             const entries = await tx.listResources({ kind: 'preset', handle, apiId, dirKey });
             const out = [];
@@ -170,7 +170,7 @@ export class PresetRepo {
                 if (doc != null) out.push({ name, doc });
             }
             out.sort((a, b) => a.name.localeCompare(b.name));
-            this._docsCache.set(cacheKey, { docs: out, expiresAt: Date.now() + this._docsCacheTtlMs });
+            if (!fresh) this._docsCache.set(cacheKey, { docs: out, expiresAt: Date.now() + this._docsCacheTtlMs });
             return out;
         });
     }
