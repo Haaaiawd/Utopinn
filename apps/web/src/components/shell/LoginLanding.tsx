@@ -63,7 +63,7 @@ export function LoginLanding() {
                     <p className="login-brand-sub">{t('login.landing.sub')}</p>
                 </div>
             </aside>
-            <main className="login-panel">
+            <main className="login-panel" data-theme="light">
                 <LoginGate postLoginUrl={postLoginTarget(window.location)} />
             </main>
         </div>

@@ -185,8 +185,8 @@ export function LoginGate({ postLoginUrl = '/' }: { postLoginUrl?: string }) {
     // dialog/aria-modal semantics went with it.
     return (
         <div className="login-gate">
-            <form className="login-card" onSubmit={registering ? submitRegister : recovering ? submitRecover : submit}>
-                <div className="login-card-head">
+            <form className="login-form" onSubmit={registering ? submitRegister : recovering ? submitRecover : submit}>
+                <div className="login-form-head">
                     <LogoU size={24} />
                     <span>{registering ? t('login.register.title') : recovering ? t('login.recover.title') : t('login.title')}</span>
                 </div>
@@ -319,14 +319,16 @@ export function LoginGate({ postLoginUrl = '/' }: { postLoginUrl?: string }) {
                         </div>
                     </div>
                 )}
-                {view === 'signin' && regInfo?.enabled && (
-                    <button type="button" className="login-alt" onClick={() => gotoView('register')} disabled={busy}>
-                        {t('login.register.link')}
+                <div className="login-links">
+                    {view === 'signin' && regInfo?.enabled && (
+                        <button type="button" className="login-alt" onClick={() => gotoView('register')} disabled={busy}>
+                            {t('login.register.link')}
+                        </button>
+                    )}
+                    <button type="button" className="login-alt" onClick={() => gotoView(view === 'signin' ? 'recover' : 'signin')} disabled={busy}>
+                        {view === 'signin' ? t('login.forgot') : t('login.back')}
                     </button>
-                )}
-                <button type="button" className="login-alt" onClick={() => gotoView(view === 'signin' ? 'recover' : 'signin')} disabled={busy}>
-                    {view === 'signin' ? t('login.forgot') : t('login.back')}
-                </button>
+                </div>
             </form>
         </div>
     );
