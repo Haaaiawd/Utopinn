@@ -71,6 +71,29 @@ async function scanUids(card, userText, trigger = 'normal', settings = {}) {
     return [...out.allActivatedEntries].map(e => e.uid);
 }
 
+const clone = (value) => JSON.parse(JSON.stringify(value));
+
+function applyLines(rt, sd, lines) {
+    for (const ln of lines) assert.equal(rt.applySetLine(sd, ln), true, ln);
+}
+
+function compensationLines() {
+    return [
+        "_.set('stat_data.天道.状态','戴罪');",
+        "_.set('stat_data.资源.灵石',210);",
+        "_.set('stat_data.行囊.越界残片.状','已消耗');",
+        "_.set('stat_data.行囊.封越界契',{'号':'契_d5封越界','名':'封越界契','类':'契','说':'越界残片封入后山镇灵阵；启封即重启D5-二向箔','状':'持有','日':6});",
+        "_.set('stat_data.牵扯.青州天道',{'对方':'青州天道','关系物':'盯着你','内容':'D5案戴罪：不得再启越界力，违则同案立返青州皆敌','日':6,'结':false});",
+        "_.set('stat_data.日务.看守后山镇灵阵',{'事':'看守后山镇灵阵','详':'D5案赎修：每日查验封口并救济受灾村镇','日':6,'结':false});",
+    ];
+}
+
+function triggerLines() {
+    return [
+        "_.set('stat_data.天道',{'状态':'青州皆敌','事由':'体系越界','起':5,'案':'D5-二向箔'});",
+    ];
+}
+
 test('tiandao entry is a synchronized budget-proof constant in embedded and seeded books', () => {
     const card = loadCard();
     const world = loadWorld();
@@ -84,12 +107,39 @@ test('tiandao entry is a synchronized budget-proof constant in embedded and seed
     assert.equal(seeded.content, embedded.content);
     assert.match(embedded.content, /普通「俺寻思」/);
     assert.match(embedded.content, /不得借天道惩罚/);
-    assert.match(embedded.content, /破财消灾：灵石可缓和，不可抹账/);
-    assert.match(embedded.content, /stat_data\.资源\.灵石/);
-    assert.match(embedded.content, /stat_data\.天道\.缓和/);
-    assert.match(embedded.content, /重生成\/换分支重放时不得再次扣同一笔/);
+    assert.match(embedded.content, /【偿业：天道不收钱】/);
+    assert.match(embedded.content, /先停止越界，付同等量级代价：补偿受灾者、封存越界力、立契受枷/);
+    assert.match(embedded.content, /灵石只能换补救所需人事物/);
+    assert.match(embedded.content, /成立则「青州皆敌」降「戴罪」：围杀变监视、断市、排斥/);
+    assert.match(embedded.content, /天命未生可止，已生不抹，只可断援、隔离或留谈判口/);
+    assert.match(embedded.content, /同案不重复结算/);
+    assert.match(embedded.content, /必留一项不可逆代价/);
+    assert.match(embedded.content, /救人、赔偿、重建、归还、供养幸存者/);
+    assert.match(embedded.content, /拆毁、封印、缴出或主动束缚越界力量\/知识\/器物/);
+    assert.match(embedded.content, /立可被世界执行的天道契约/);
+    assert.match(embedded.content, /行囊记越界物消耗\/封存契/);
+    assert.match(embedded.content, /牵扯记天道契约\/监视/);
+    assert.match(embedded.content, /日务记修复\/守界\/看守义务/);
+    assert.match(embedded.content, /灵石只有明确用于救灾、材料、阵法、人力时才扣，并写扣除后绝对余额/);
     assert.match(embedded.content, /若世界意志围剿仍压不住玩家，才把 状态 改成 '天命之子'/);
     assert.doesNotMatch(embedded.content, /玩家仍压不住世界意志，才把 状态 改成 '天命之子'/);
+
+    for (const retired of [
+        /破财消灾：灵石可缓和，不可抹账/,
+        /首轮至少\s*100\s*灵石/,
+        /100\s*灵石/,
+        /付给天道/,
+        /缴纳缓和费/,
+        /缓和费/,
+        /stat_data\.天道\.缓和/,
+        /['"]缓和['"]\s*:/,
+        /缓\s*\d+\s*石/,
+        /付钱推迟天命/,
+        /花钱与不花钱/,
+    ]) {
+        assert.doesNotMatch(embedded.content, retired, `retired spirit-stone mitigation text remains: ${retired}`);
+    }
+
     assert.ok(card.data.description.includes(GLOBAL_RULE));
     assert.equal(card.data.description.length, 2951);
 });
@@ -127,84 +177,131 @@ test('compact lore budget keeps both the constant tiandao ruler and the state co
     assert.ok(uids.includes(900), `state contract uid 900 displaced under compact budget; activated=${uids.join(',')}`);
 });
 
-test('CardApp ledger records tiandao mitigation exactly once and projects it into the gate line', async () => {
+test('CardApp ledger records compensation in natural books exactly once and projects only status plus case', async () => {
     const card = loadCard();
     const rt = await loadRuntimeHelpers(card);
-    const sd = rt.initStatData('云栖宗', '沈孤鸿', '男', '笑面虎', '躲仇家上山');
-
-    assert.equal(sd['资源']['灵石'], 310);
-    assert.deepEqual(sd['天道'], { '状态': '平静', '事由': '', '起': 0, '案': '', '缓和': 0 });
-
-    const lines = [
-        "_.set('stat_data.天道.状态','青州皆敌');",
-        "_.set('stat_data.天道.事由','体系越界');",
-        "_.set('stat_data.天道.案','D5-二向箔');",
-        "_.set('stat_data.资源.灵石',210);",
-        "_.set('stat_data.天道.缓和',100);",
-    ];
-    for (const ln of lines) assert.equal(rt.applySetLine(sd, ln), true, ln);
-    assert.equal(sd['资源']['灵石'], 210);
-    assert.equal(sd['天道']['缓和'], 100);
-
-    // Absolute-balance writes are idempotent: a repeated render of the same
-    // floor must not turn one 100-stone mitigation into a 200-stone charge.
-    for (const ln of lines) rt.applySetLine(sd, ln);
-    assert.equal(sd['资源']['灵石'], 210);
-    assert.equal(sd['天道']['缓和'], 100);
-
-    // Branch replay model: rollback first, then replay the branch's lines once.
     const baseline = rt.initStatData('云栖宗', '沈孤鸿', '男', '笑面虎', '躲仇家上山');
-    const branchPaid = JSON.parse(JSON.stringify(baseline));
-    for (const ln of lines) rt.applySetLine(branchPaid, ln);
-    const rolledBack = JSON.parse(JSON.stringify(baseline));
-    for (const ln of lines) rt.applySetLine(rolledBack, ln);
-    assert.equal(rolledBack['资源']['灵石'], 210);
-    assert.equal(rolledBack['天道']['缓和'], 100);
 
-    const branchUnpaid = JSON.parse(JSON.stringify(baseline));
-    rt.applySetLine(branchUnpaid, "_.set('stat_data.天道.状态','青州皆敌');");
+    assert.equal(baseline['资源']['灵石'], 310);
+    assert.deepEqual(baseline['天道'], { '状态': '平静', '事由': '', '起': 0, '案': '' });
+
+    const sd = clone(baseline);
+    const lines = [...triggerLines(), ...compensationLines()];
+    applyLines(rt, sd, lines);
+
+    assert.equal(sd['天道']['状态'], '戴罪');
+    assert.equal(sd['天道']['事由'], '体系越界');
+    assert.equal(sd['天道']['案'], 'D5-二向箔', '偿业成立不得抹掉同一场案');
+    assert.equal(sd['资源']['灵石'], 210, '灵石只能以扣除后的绝对余额入账');
+
+    const shardRows = sd['行囊'].filter(x => x?.['名'] === '越界残片');
+    const contractRows = sd['行囊'].filter(x => x?.['名'] === '封越界契');
+    const tieRows = sd['牵扯'].filter(x => x?.['对方'] === '青州天道');
+    const dutyRows = sd['日务'].filter(x => x?.['事'] === '看守后山镇灵阵');
+    assert.equal(shardRows.length, 1);
+    assert.equal(shardRows[0]['状'], '已消耗', '越界物必须真的失去可用性');
+    assert.equal(contractRows.length, 1);
+    assert.match(contractRows[0]['说'], /封入后山镇灵阵/);
+    assert.equal(tieRows.length, 1);
+    assert.match(tieRows[0]['内容'], /D5案戴罪/);
+    assert.match(tieRows[0]['内容'], /不得再启越界力/);
+    assert.equal(dutyRows.length, 1);
+    assert.match(dutyRows[0]['详'], /救济受灾村镇/);
+
+    // Absolute-value writes and name-addressed natural-book rows are idempotent:
+    // a repeated projection of the same floor must not duplicate payment, seals,
+    // contracts, or long-term duties.
+    applyLines(rt, sd, lines);
+    assert.equal(sd['资源']['灵石'], 210);
+    assert.equal(sd['行囊'].filter(x => x?.['名'] === '越界残片').length, 1);
+    assert.equal(sd['行囊'].filter(x => x?.['名'] === '封越界契').length, 1);
+    assert.equal(sd['牵扯'].filter(x => x?.['对方'] === '青州天道').length, 1);
+    assert.equal(sd['日务'].filter(x => x?.['事'] === '看守后山镇灵阵').length, 1);
+
+    // Branch replay model: rollback first, then replay only the current branch's
+    // lines once. The compensated branch must not leak its seal/contract/duty or
+    // 戴罪 state into the uncompensated branch.
+    const branchCompensated = clone(baseline);
+    applyLines(rt, branchCompensated, lines);
+    const rolledBack = clone(baseline);
+    applyLines(rt, rolledBack, lines);
+    assert.equal(rolledBack['天道']['状态'], '戴罪');
+    assert.equal(rolledBack['资源']['灵石'], 210);
+
+    const branchUnpaid = clone(baseline);
+    applyLines(rt, branchUnpaid, triggerLines());
+    assert.equal(branchUnpaid['天道']['状态'], '青州皆敌');
+    assert.equal(branchUnpaid['天道']['案'], 'D5-二向箔');
     assert.equal(branchUnpaid['资源']['灵石'], 310);
-    assert.equal(branchUnpaid['天道']['缓和'], 0);
-    assert.notEqual(branchPaid['资源']['灵石'], branchUnpaid['资源']['灵石']);
-    assert.notEqual(branchPaid['天道']['缓和'], branchUnpaid['天道']['缓和']);
+    assert.equal(branchUnpaid['行囊'].filter(x => x?.['名'] === '封越界契').length, 0);
+    assert.equal(branchUnpaid['牵扯'].filter(x => x?.['对方'] === '青州天道').length, 0);
+    assert.equal(branchUnpaid['日务'].filter(x => x?.['事'] === '看守后山镇灵阵').length, 0);
+    assert.notEqual(branchCompensated['天道']['状态'], branchUnpaid['天道']['状态']);
+    assert.notEqual(branchCompensated['资源']['灵石'], branchUnpaid['资源']['灵石']);
 
     const activeModel = rt.normalizeStatData(rolledBack);
+    assert.equal(activeModel.tiandao.state, '戴罪');
+    assert.equal(activeModel.tiandao.caseId, 'D5-二向箔');
+    assert.equal(Object.hasOwn(activeModel.tiandao, 'mitigated'), false, 'normalizeStatData must not expose a spirit-stone mitigation counter');
     const gate = rt.gateLine(activeModel, { holdDuty: false });
-    assert.match(gate, /天道:青州皆敌/);
-    assert.match(gate, /D5-二向箔/);
-    assert.match(gate, /缓100石/);
+    assert.match(gate, /｜天道:戴罪·D5-二向箔/);
+    assert.doesNotMatch(gate, /缓\s*\d+\s*石/);
+
+    // Legacy chats may still carry stat_data.天道.缓和: it is tolerated as inert
+    // data, never surfaced back into the model or the gate line.
+    const legacy = clone(baseline);
+    legacy['天道'] = { '状态': '戴罪', '事由': '体系越界', '起': 5, '案': 'D5-二向箔', '缓和': 100 };
+    const legacyModel = rt.normalizeStatData(legacy);
+    assert.equal(Object.hasOwn(legacyModel.tiandao, 'mitigated'), false);
+    assert.doesNotMatch(rt.gateLine(legacyModel, { holdDuty: false }), /缓\s*\d+\s*石/);
 
     const calmModel = rt.normalizeStatData(baseline);
     assert.doesNotMatch(rt.gateLine(calmModel, { holdDuty: false }), /天道:/);
 });
 
-test('server MVU settle projection is idempotent for the same mitigation commands', () => {
+test('server MVU settle projection is idempotent for the same compensation commands', () => {
     const baseline = {
         stat_data: {
             day: 5,
             '资源': { '灵石': 310 },
-            '天道': { '状态': '青州皆敌', '案': 'D5-二向箔', '缓和': 0 },
+            '天道': { '状态': '青州皆敌', '事由': '体系越界', '起': 5, '案': 'D5-二向箔' },
+            '行囊': { '越界残片': { '状': '持有' } },
+            '牵扯': {},
+            '日务': {},
         },
     };
-    const text = "正文。\n_.set('stat_data.资源.灵石',210);\n_.set('stat_data.天道.缓和',100);";
+    const text = [
+        '正文。',
+        "_.set('stat_data.天道.状态','戴罪');",
+        "_.set('stat_data.资源.灵石',210);",
+        "_.set('stat_data.行囊.越界残片.状','已消耗');",
+        "_.set('stat_data.牵扯.青州天道.内容','D5案戴罪：不得再启越界力');",
+        "_.set('stat_data.日务.看守后山镇灵阵.事','看守后山镇灵阵');",
+    ].join('\n');
     const first = settleMvuVariables(text, baseline);
     assert.equal(first.modified, true);
+    assert.equal(baseline.stat_data['天道']['状态'], '戴罪');
     assert.equal(baseline.stat_data['资源']['灵石'], 210);
-    assert.equal(baseline.stat_data['天道']['缓和'], 100);
+    assert.equal(baseline.stat_data['行囊']['越界残片']['状'], '已消耗');
+    assert.equal(baseline.stat_data['牵扯']['青州天道']['内容'], 'D5案戴罪：不得再启越界力');
+    assert.equal(baseline.stat_data['日务']['看守后山镇灵阵']['事'], '看守后山镇灵阵');
     const second = settleMvuVariables(text, baseline);
     assert.equal(second.modified, false);
+    assert.equal(baseline.stat_data['天道']['状态'], '戴罪');
     assert.equal(baseline.stat_data['资源']['灵石'], 210);
-    assert.equal(baseline.stat_data['天道']['缓和'], 100);
 });
 
-test('both JSR runtimes carry the same tiandao-aware card code', () => {
+test('both JSR runtimes carry the same tiandao-aware card code without the retired mitigation counter', () => {
     const card = loadCard();
     const a = card.data.extensions.tavern_helper.scripts[0].content;
     const b = card.data.extensions.TavernHelper_scripts[0].content;
     assert.equal(a, b);
-    assert.match(a, /'天道': \{ '状态': '平静'/);
+    assert.match(a, /'天道': \{ '状态': '平静', '事由': '', '起': 0, '案': '' \}/);
     assert.match(a, /tiandao: sd\['天道'\]/);
     assert.match(a, /｜天道:/);
+    assert.equal(a.includes('mitigated'), false, 'JSR must not carry the retired mitigated counter');
+    assert.equal(a.includes('缓${td.mitigated}石'), false, 'JSR gate line must not render 缓n石');
+    assert.equal(a.includes('stat_data.天道.缓和'), false);
     assert.doesNotMatch(a, /export async function init\(/);
 });
 

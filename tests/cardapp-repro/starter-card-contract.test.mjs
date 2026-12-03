@@ -43,3 +43,27 @@ test('starter card runtime and state contracts stay intact', () => {
     assert.ok(card.data.post_history_instructions.includes('结构字段一律以 stat_data 为准'));
     assert.ok(JSON.stringify(card.data.character_book).includes('高自由度总则'));
 });
+
+test('starter card has no retired spirit-stone mitigation mechanism or extra UI surface', () => {
+    const card = loadCard();
+    const entry = card.data.character_book.entries.find(e => Number(e.id) === 948);
+    const index = card.data.extensions.card_app.files['index.js'];
+    const jsr = card.data.extensions.tavern_helper.scripts[0].content;
+
+    for (const retired of [
+        '破财消灾：灵石可缓和，不可抹账',
+        '首轮至少 100 灵石',
+        'stat_data.天道.缓和',
+        '付给天道',
+        '缴纳缓和费',
+        '缓和费',
+    ]) {
+        assert.equal(entry.content.includes(retired), false, `uid 948 still carries retired text: ${retired}`);
+    }
+    assert.equal(index.includes("'缓和': 0"), false, 'initStatData must not seed 天道.缓和');
+    assert.equal(index.includes('mitigated'), false, 'normalize/gate must not expose a mitigation counter');
+    assert.equal(index.includes('缓${td.mitigated}石'), false, 'gateLine must not render 缓n石');
+    assert.equal(jsr.includes('mitigated'), false, 'JSR copy must not expose a mitigation counter');
+    assert.deepEqual(card.data.extensions.card_app.permissions?.stateNamespaces, ['zongmen_ui']);
+    assert.equal(Object.keys(card.data.extensions.card_app.files).length, 71);
+});

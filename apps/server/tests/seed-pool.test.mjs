@@ -695,8 +695,11 @@ test('e2e: upgraded base seed pool migrates before registration and the new acco
         const entry = worldUid948(JSON.parse(fs.readFileSync(accountWorld, 'utf8')));
         assert.equal(entry.constant, true, 'new account must receive the constant tiandao ruler');
         assert.equal(entry.ignoreBudget, true, 'new account must receive the budget-exempt tiandao ruler');
-        assert.match(entry.content, /破财消灾：灵石可缓和，不可抹账/);
+        assert.match(entry.content, /【偿业：天道不收钱】/);
+        assert.match(entry.content, /补偿受灾者、封存越界力、立契受枷/);
         assert.match(entry.content, /若世界意志围剿仍压不住玩家，才把 状态 改成 '天命之子'/);
+        assert.doesNotMatch(entry.content, /破财消灾：灵石可缓和，不可抹账/);
+        assert.doesNotMatch(entry.content, /stat_data\.天道\.缓和/);
         assert.doesNotMatch(entry.content, /玩家仍压不住世界意志，才把 状态 改成 '天命之子'/);
         assert.match(ctx.log(), /migrated seed payload .*worlds\/我没想当掌门啊/,
             'the boot log must report the provenance-aware migration');
@@ -816,8 +819,11 @@ test('reconcile: unchanged prior-release world payload migrates; existing user b
     const entry = worldUid948(migrated);
     assert.equal(entry.constant, true);
     assert.equal(entry.ignoreBudget, true);
-    assert.match(entry.content, /破财消灾：灵石可缓和，不可抹账/);
+    assert.match(entry.content, /【偿业：天道不收钱】/);
+    assert.match(entry.content, /补偿受灾者、封存越界力、立契受枷/);
     assert.match(entry.content, /若世界意志围剿仍压不住玩家，才把 状态 改成 '天命之子'/);
+    assert.doesNotMatch(entry.content, /破财消灾：灵石可缓和，不可抹账/);
+    assert.doesNotMatch(entry.content, /stat_data\.天道\.缓和/);
 
     const backup = path.join(fixture.seedRoot, first.reconcile.migrated[0].backedUpTo);
     assert.ok(fs.existsSync(backup), 'the old release bytes are preserved in quarantine backup');
