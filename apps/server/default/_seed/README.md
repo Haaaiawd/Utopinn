@@ -51,9 +51,17 @@ in the pool it compares a sha256 inventory of the directory's bytes:
   ```
 
 Drift on declared payload files (e.g. a modified pool `worlds/` book) is
-only reported, never auto-replaced. A pool whose `.seed-manifest.json`
-does not exist (provisioned before manifests shipped) is reconciled the
-same way — the retired fingerprints still prove release debris by content.
+reported and normally never auto-replaced. The narrow exception is a
+proven upgrade chain: if the pool's own previous `.seed-manifest.json`
+fingerprinted that exact file and the on-disk bytes still match the old
+fingerprint, the file is untouched release material rather than operator
+work. Boot replaces only that file with the shipped successor, first
+preserving the old bytes under `_seed/_retired/`, and advances the pool
+manifest so the next release can prove the same chain again. A modified
+payload is never overwritten. A pool whose `.seed-manifest.json` does not
+exist (provisioned before manifests shipped) cannot prove that chain; it
+is reconciled read-only, though retired fingerprints still prove release
+debris by content.
 
 The shipped manifest is rebuilt (deterministically — no timestamps) with:
 

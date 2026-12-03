@@ -41,6 +41,9 @@ const WEB_INDEX = path.join(serverDir, '..', 'web', 'dist', 'index.html');
 const SEED_ACCOUNTS_SCRIPT = path.join(serverDir, 'scripts', 'seed-accounts.js');
 const DEFAULT_CONTENT_DIR = path.join(serverDir, 'default', 'content');
 const DEFAULT_SCAFFOLD_DIR = path.join(serverDir, 'default', 'scaffold');
+const WORLD_BOOK_NAME = '我没想当掌门啊｜世界书 v1.8.json';
+const WORLD_BOOK_REL = `worlds/${WORLD_BOOK_NAME}`;
+const BASE_WORLD_SHA256 = '9226a722cb2224bce63adf5c90ceebf7445b6258771d26a4f263e3fd74cfa693';
 
 const hasSpa = fs.existsSync(WEB_INDEX);
 const SKIP_NO_SPA = hasSpa ? false : 'apps/web/dist not built — run pnpm --filter @utopinn/web build first';
@@ -87,6 +90,64 @@ function listRelativeFiles(dir) {
     };
     walk(dir, '');
     return out.sort();
+}
+
+/**
+ * Reconstruct the official pre-tiandao seed world byte-for-byte from the
+ * current shipped JSON. The byte hash assertion is part of the fixture:
+ * if any unrelated world content changes, the migration test must be
+ * re-based deliberately instead of silently testing a synthetic payload.
+ */
+function makeBaseTiandaoWorldBuffer() {
+    const currentPath = path.join(serverDir, 'default', '_seed', 'worlds', WORLD_BOOK_NAME);
+    const world = JSON.parse(fs.readFileSync(currentPath, 'utf8'));
+    const entry = Object.values(world.entries).find(e => Number(e.uid) === 948);
+    assert.ok(entry, 'uid 948 must exist in the shipped world book');
+    entry.content = entry.content.replace('天道不为审判或扫兴，只为世界接住极大想象力：意图不算、口嗨不算、已由世界自行消化的局部冲突不算；宁可漏判，不可错罚。\n', '');
+    const start = entry.content.indexOf('【哨戒落账：常驻尺，不等于已触发】');
+    const end = entry.content.indexOf('【终极造化：降伏天道，至高自由】');
+    assert.ok(start >= 0 && end > start, 'tiandao inserted block boundaries must be present');
+    entry.content = entry.content.slice(0, start) + entry.content.slice(end);
+    entry.constant = false;
+    entry.ignoreBudget = false;
+    const boardRule = Object.values(world.entries).find(e => Number(e.uid) === 1111);
+    assert.ok(boardRule, 'uid 1111 must exist in the shipped world book');
+    boardRule.content = boardRule.content.replace('（财富榜/声望榜同构；N 用宗名，写全四字段）', '（财富榜/声望榜同构）');
+    const yearEnd = Object.values(world.entries).find(e => Number(e.uid) === 1093);
+    assert.ok(yearEnd, 'uid 1093 must exist in the shipped world book');
+    yearEnd.content = yearEnd.content.replace('\n**状态口径**：开写前先读 stat_data.宗门榜 与本年名册、势力、资源、设施实绩：三榜名次、升降、批语与本宗位置一律按账上现状改写；账上不是第三十七位就不许照抄第三十七位，别宗升降也只按已发生剧情落笔。\n', '');
+    // The base file had no trailing newline; the first-round patcher added one.
+    const buf = Buffer.from(JSON.stringify(world, null, 4), 'utf8');
+    assert.equal(crypto.createHash('sha256').update(buf).digest('hex'), BASE_WORLD_SHA256,
+        'fixture must reproduce the official base-release world bytes');
+    return buf;
+}
+
+/** Materialize a pre-upgrade `_seed` pool carrying the official base world + provenance manifest. */
+function makeBaseSeedPool(dataRoot, { mutateWorld = null } = {}) {
+    const seedRoot = path.join(dataRoot, '_seed');
+    const worldsDir = path.join(seedRoot, 'worlds');
+    fs.mkdirSync(worldsDir, { recursive: true });
+    const baseWorld = makeBaseTiandaoWorldBuffer();
+    const worldBytes = mutateWorld ? mutateWorld(Buffer.from(baseWorld)) : baseWorld;
+    const worldFile = path.join(worldsDir, WORLD_BOOK_NAME);
+    fs.writeFileSync(worldFile, worldBytes);
+    const readmeBytes = fs.readFileSync(path.join(serverDir, 'default', '_seed', 'README.md'));
+    fs.writeFileSync(path.join(seedRoot, 'README.md'), readmeBytes);
+    const hash = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+    fs.writeFileSync(path.join(seedRoot, '.seed-manifest.json'), JSON.stringify({
+        version: 1,
+        payload: {
+            'README.md': { sha256: hash(readmeBytes), bytes: readmeBytes.length },
+            [WORLD_BOOK_REL]: { sha256: BASE_WORLD_SHA256, bytes: baseWorld.length },
+        },
+        retired: {},
+    }, null, 2));
+    return { seedRoot, worldFile, baseWorld, worldBytes };
+}
+
+function worldUid948(doc) {
+    return Object.values(doc.entries ?? {}).find(e => Number(e.uid) === 948);
 }
 
 /** node-persist record: one file named sha256(key), JSON {key, value}. */
@@ -630,6 +691,44 @@ test('e2e: a newly registered user sees the starter card in the library and can 
     });
 });
 
+test('e2e: upgraded base seed pool migrates before registration and the new account gets uid 948 v2', async () => {
+    await withRealServer(async (base, ctx) => {
+        const { res } = await registerUser(base, 'tiandaoupgrade');
+        const registerBody = await res.text();
+        assert.equal(res.status, 200, `registration failed\n${registerBody}`);
+
+        const accountWorld = path.join(ctx.dataRoot, 'tiandaoupgrade', 'worlds', WORLD_BOOK_NAME);
+        assert.ok(fs.existsSync(accountWorld), 'the migrated pool world must be copied into the new account');
+        const entry = worldUid948(JSON.parse(fs.readFileSync(accountWorld, 'utf8')));
+        assert.equal(entry.constant, true, 'new account must receive the constant tiandao ruler');
+        assert.equal(entry.ignoreBudget, true, 'new account must receive the budget-exempt tiandao ruler');
+        assert.match(entry.content, /唯有触犯以下【三大绝对禁区】，方会激活【天道纠正机制】：/);
+        assert.match(entry.content, /普通「俺寻思」、玩梗、奇葩产业、局部乌龙、钻制度空子照常成立，世界自行圆回，不触发天道纠正/);
+        assert.match(entry.content, /唯有触犯上述三大绝对禁区，才启动天道纠正/);
+        assert.match(entry.content, /触发后把后果写成世界接招的大冲突/);
+        assert.doesNotMatch(entry.content, /意图不算、口嗨不算/);
+        assert.doesNotMatch(entry.content, /宁可漏判，不可错罚/);
+        assert.doesNotMatch(entry.content, /未真正实施的越界计划/);
+        assert.match(entry.content, /【偿业：天道不收钱】/);
+        assert.match(entry.content, /偿业不是受罚或交作业，而是越界冲突后重新谈世界怎么继续/);
+        assert.match(entry.content, /补偿受灾者、封存越界力、立契受枷/);
+        assert.match(entry.content, /封存物可成为后续钥匙/);
+        assert.match(entry.content, /若世界意志围剿仍压不住玩家，才把 状态 改成 '天命之子'/);
+        assert.doesNotMatch(entry.content, /破财消灾：灵石可缓和，不可抹账/);
+        assert.doesNotMatch(entry.content, /stat_data\.天道\.缓和/);
+        assert.doesNotMatch(entry.content, /玩家仍压不住世界意志，才把 状态 改成 '天命之子'/);
+        assert.match(ctx.log(), /migrated seed payload .*worlds\/我没想当掌门啊/,
+            'the boot log must report the provenance-aware migration');
+    }, {
+        seed: (dataRoot) => {
+            seedAdminSettings(dataRoot, {
+                accountRegistration: { enabled: true, requireInviteCode: false },
+            });
+            makeBaseSeedPool(dataRoot);
+        },
+    });
+});
+
 test('e2e: an admin-created account gets the full starter payload and the starter card mounts', { skip: SKIP_NO_SPA }, async () => {
     // /api/users/create previously ran only checkForNewContent — the
     // scaffold PNG landed but the _seed pool (card-apps/<name>/) never did,
@@ -712,6 +811,77 @@ function writeManifest(sourceDir, manifest) {
     fs.mkdirSync(sourceDir, { recursive: true });
     fs.writeFileSync(path.join(sourceDir, '.seed-manifest.json'), JSON.stringify(manifest));
 }
+
+test('reconcile: unchanged prior-release world payload migrates; existing user books stay untouched', async () => {
+    const dataRoot = path.join(scratchRoot, 'reconcile-world-migrate');
+    const fixture = makeBaseSeedPool(dataRoot);
+
+    // A lived-in account already has the same old book materialized. Pool
+    // maintenance must never reach into that account or rewrite its copy.
+    const existingWorld = path.join(dataRoot, 'existing-user', 'worlds', WORLD_BOOK_NAME);
+    fs.mkdirSync(path.dirname(existingWorld), { recursive: true });
+    fs.writeFileSync(existingWorld, fixture.baseWorld);
+    const existingBefore = fs.readFileSync(existingWorld);
+
+    globalThis.DATA_ROOT = dataRoot;
+    const { provisionSeedPool } = await import('../src/services/seed-content.js');
+    const first = await provisionSeedPool();
+    assert.equal(first.reason, 'exists');
+    assert.deepEqual(first.reconcile.errors, []);
+    assert.equal(first.reconcile.migrated.length, 1, 'the proven prior-release world must migrate');
+    assert.equal(first.reconcile.migrated[0].entry, WORLD_BOOK_REL);
+
+    const migrated = JSON.parse(fs.readFileSync(fixture.worldFile, 'utf8'));
+    const entry = worldUid948(migrated);
+    assert.equal(entry.constant, true);
+    assert.equal(entry.ignoreBudget, true);
+    assert.match(entry.content, /唯有触犯以下【三大绝对禁区】，方会激活【天道纠正机制】/);
+    assert.match(entry.content, /本条常驻只供每轮衡量是否越界，不等于已经触发/);
+    assert.match(entry.content, /普通「俺寻思」、玩梗、奇葩产业、局部乌龙、钻制度空子照常成立，世界自行圆回，不触发天道纠正/);
+    assert.match(entry.content, /唯有触犯上述三大绝对禁区，才启动天道纠正/);
+    assert.match(entry.content, /【偿业：天道不收钱】/);
+    assert.match(entry.content, /偿业不是受罚或交作业，而是越界冲突后重新谈世界怎么继续/);
+    assert.match(entry.content, /补偿受灾者、封存越界力、立契受枷/);
+    assert.match(entry.content, /封存物可成为后续钥匙/);
+    assert.match(entry.content, /若世界意志围剿仍压不住玩家，才把 状态 改成 '天命之子'/);
+    assert.doesNotMatch(entry.content, /天道不为审判或扫兴，只为世界接住极大想象力/);
+    assert.doesNotMatch(entry.content, /意图不算、口嗨不算/);
+    assert.doesNotMatch(entry.content, /宁可漏判，不可错罚/);
+    assert.doesNotMatch(entry.content, /未真正实施的越界计划/);
+    assert.doesNotMatch(entry.content, /实际能力与行动已明确越过/);
+    assert.doesNotMatch(entry.content, /破财消灾：灵石可缓和，不可抹账/);
+    assert.doesNotMatch(entry.content, /stat_data\.天道\.缓和/);
+
+    const backup = path.join(fixture.seedRoot, first.reconcile.migrated[0].backedUpTo);
+    assert.ok(fs.existsSync(backup), 'the old release bytes are preserved in quarantine backup');
+    assert.equal(fs.readFileSync(backup).equals(fixture.baseWorld), true);
+    assert.equal(fs.readFileSync(existingWorld).equals(existingBefore), true,
+        'an already-materialized user world book must remain byte-identical');
+
+    const second = await provisionSeedPool();
+    assert.equal(second.reconcile.manifestMatch, true, 'migration rewrites the pool provenance manifest');
+    assert.deepEqual(second.reconcile.migrated, [], 'migration is idempotent');
+    assert.deepEqual(second.reconcile.stale, [], 'migrated pool is clean at the shipped manifest level');
+});
+
+test('reconcile: operator-modified prior world payload is preserved and reported, never migrated', async () => {
+    const dataRoot = path.join(scratchRoot, 'reconcile-world-modified');
+    const marker = Buffer.from('\n<!-- operator local edit -->\n', 'utf8');
+    const fixture = makeBaseSeedPool(dataRoot, {
+        mutateWorld: (buf) => Buffer.concat([buf, marker]),
+    });
+    const before = fs.readFileSync(fixture.worldFile);
+
+    globalThis.DATA_ROOT = dataRoot;
+    const { provisionSeedPool } = await import('../src/services/seed-content.js');
+    const report = await provisionSeedPool();
+    assert.equal(report.reason, 'exists');
+    assert.deepEqual(report.reconcile.migrated, [], 'a hash mismatch is operator content, not release debris');
+    assert.ok(report.reconcile.stale.some(s => s.entry === WORLD_BOOK_REL && /presumed operator-modified/.test(s.reason)),
+        `modified world must be reported stale: ${JSON.stringify(report.reconcile.stale)}`);
+    assert.equal(fs.readFileSync(fixture.worldFile).equals(before), true,
+        'operator-modified pool bytes must not be overwritten');
+});
 
 test('reconcile: release-debris card-apps entry quarantined to _retired; operator-modified copy kept + reported', async () => {
     const dataRoot = path.join(scratchRoot, 'reconcile-stale');
