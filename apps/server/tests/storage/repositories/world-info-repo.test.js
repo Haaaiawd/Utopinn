@@ -166,6 +166,18 @@ describe('WorldInfoRepo + normalizeWorldInfoFile — read-time repair (FS only)'
     });
     afterEach(() => h.cleanup());
 
+    test('list metadata follows external file replacement after a cached read', async () => {
+        await repo.save(h.handle, 'Cached', { entries: {}, name: 'Before', extensions: { v: 1 } });
+        expect((await repo.list(h.handle))[0].name).toBe('Before');
+        fs.writeFileSync(
+            path.join(h.dirs.worlds, 'Cached.json'),
+            JSON.stringify({ entries: {}, name: 'After', extensions: { v: 2 } }),
+        );
+        const list = await repo.list(h.handle);
+        expect(list[0].name).toBe('After');
+        expect(list[0].extensions).toEqual({ v: 2 });
+    });
+
     test('reduces a poisoned array-form entries object and lets the repair be saved back', async () => {
         const sparse = new Array(67);
         sparse[66] = { uid: 66, content: 'survivor' };

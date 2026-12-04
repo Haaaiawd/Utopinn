@@ -20,13 +20,17 @@ export type {
     PresetPutResponse,
 } from '@utopinn/protocol';
 
-function presetQuery(apiId?: string): string {
-    return apiId ? `?apiId=${encodeURIComponent(apiId)}` : '';
+function presetQuery(apiId?: string, extra?: Record<string, string>): string {
+    const params = new URLSearchParams();
+    if (apiId) params.set('apiId', apiId);
+    for (const [key, value] of Object.entries(extra ?? {})) params.set(key, value);
+    const query = params.toString();
+    return query ? `?${query}` : '';
 }
 
-/** GET /api/utopinn/presets?apiId= —— 该家族全部预设名(按 name 排序)。 */
-export async function listPresets(apiId?: string): Promise<PresetListResponse> {
-    return apiGet(`/api/utopinn/presets${presetQuery(apiId)}`);
+/** GET /api/utopinn/presets?apiId= —— 该家族全部预设名(按 name 排序);includeDocs 时同响应捎回全文。 */
+export async function listPresets(apiId?: string, opts?: { includeDocs?: boolean }): Promise<PresetListResponse> {
+    return apiGet(`/api/utopinn/presets${presetQuery(apiId, opts?.includeDocs ? { includeDocs: '1' } : undefined)}`);
 }
 
 /** GET /api/utopinn/presets/:name?apiId= —— 预设全文;不在 → ApiError(404)。 */
