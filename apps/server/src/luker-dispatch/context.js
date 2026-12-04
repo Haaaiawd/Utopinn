@@ -17,6 +17,7 @@ import {
     failImageInspection,
     abortInspection,
 } from '../request-inspector.js';
+import { normalizeDispatchError } from './upstream-errors.js';
 
 // Whitelist of upstream response headers propagated to the client via
 // the `head` frame. Kept small and behaviorally-motivated:
@@ -240,7 +241,8 @@ export function createDispatchContext({ request, task, abortController, onEmit, 
                         })());
                     if (causeStr) full = `${message}: ${causeStr}`;
                 }
-                safeEmit({ kind: 'error', data: { message: full } });
+                const normalized = normalizeDispatchError(err);
+                safeEmit({ kind: 'error', data: { ...normalized, message: full } });
             },
             // Runner-only escape hatch: append a chunk AFTER the dispatch has
             // already emitted a terminal `end`/`error`. Legacy behavior

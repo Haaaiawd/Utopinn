@@ -29,6 +29,66 @@ function uuidv4() {
     });
 }
 
+const BRIDGE_ERROR_TEXT_LIMIT = 2048;
+const BRIDGE_ERROR_JSON_LIMIT = 4096;
+const BRIDGE_TRUNCATION_MARKER = '…[truncated]';
+const SENSITIVE_ERROR_KEY_RE = /(api[-_]?key|access[-_]?token|refresh[-_]?token|^token$|secret|password|authorization)/i;
+const PROMPT_PAYLOAD_KEY_RE = /^(?:prompt|prompts|messages|input|inputs|content|contents)$/i;
+
+function boundBridgeErrorText(text, limit = BRIDGE_ERROR_TEXT_LIMIT) {
+    const value = String(text ?? '');
+    if (value.length <= limit) return value;
+    if (limit <= BRIDGE_TRUNCATION_MARKER.length) return value.slice(0, limit);
+    return value.slice(0, limit - BRIDGE_TRUNCATION_MARKER.length) + BRIDGE_TRUNCATION_MARKER;
+}
+
+function redactBridgeErrorText(text) {
+    return String(text ?? '')
+        .replace(/(authorization\s*:\s*bearer\s+)[^\s,;"'\]}]+/gi, '$1[redacted]')
+        .replace(/(\bbearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[redacted]')
+        .replace(/(\b(?:api[-_]?key|access[-_]?token|refresh[-_]?token|token|secret|password|key)\s*=\s*)[^\s&"'}]+/gi, '$1[redacted]')
+        .replace(/("(?:api[-_]?key|access[-_]?token|refresh[-_]?token|token|secret|password|authorization|prompt|prompts|messages|input|inputs|content|contents)"\s*:\s*")(?:\\.|[^"\\])*(")/gi, '$1[redacted]$2');
+}
+
+function sanitizeBridgeErrorJson(value) {
+    if (typeof value === 'string') return redactBridgeErrorText(value);
+    if (Array.isArray(value)) return value.map(sanitizeBridgeErrorJson);
+    if (!value || typeof value !== 'object') return value;
+    const out = {};
+    for (const [key, child] of Object.entries(value)) {
+        out[key] = SENSITIVE_ERROR_KEY_RE.test(key) || PROMPT_PAYLOAD_KEY_RE.test(key) ? '[redacted]' : sanitizeBridgeErrorJson(child);
+    }
+    return out;
+}
+
+function createUpstreamErrorResponseBody(msg) {
+    const sourceText = typeof msg?.bodySnippet === 'string' && msg.bodySnippet.trim()
+        ? msg.bodySnippet
+        : (msg?.message || msg?.code || 'Upstream request failed');
+    const source = boundBridgeErrorText(redactBridgeErrorText(sourceText));
+    try {
+        const parsed = JSON.parse(source);
+        if (parsed && typeof parsed === 'object') {
+            const serialized = JSON.stringify(sanitizeBridgeErrorJson(parsed));
+            if (serialized.length <= BRIDGE_ERROR_JSON_LIMIT) return serialized;
+        }
+    } catch { /* fall through to envelope */ }
+    const fallbackSource = typeof msg?.bodySnippet === 'string' && msg.bodySnippet.trim() ? source : (msg?.message || source);
+    const fallback = boundBridgeErrorText(redactBridgeErrorText(fallbackSource).replace(/\s+/g, ' ').trim(), 1024) || 'Upstream request failed';
+    return JSON.stringify({ error: { message: fallback } });
+}
+
+function parseHeadStatus(value) {
+    const status = Number(value);
+    return Number.isFinite(status) && status > 0 ? status : 200;
+}
+
+function resolveEntryHead(entry, status, headers) {
+    entry.headResolved = true;
+    entry.headStatus = status;
+    entry.resolveHead({ status, headers });
+}
+
 export function createLukerDelivery({ reconnectBackoffMs = DEFAULT_RECONNECT_BACKOFF_MS } = {}) {
     let ws = null;
     let ticketProvider = null;
@@ -214,10 +274,9 @@ export function createLukerDelivery({ reconnectBackoffMs = DEFAULT_RECONNECT_BAC
                 // with correct status. Server dispatch contract: always emit
                 // head once, immediately after the upstream fetch resolves.
                 if (!entry.headResolved) {
-                    entry.headResolved = true;
-                    const status = Number.isFinite(msg.status) ? Number(msg.status) : 200;
+                    const status = parseHeadStatus(msg.status);
                     const headers = (msg.headers && typeof msg.headers === 'object') ? msg.headers : {};
-                    entry.resolveHead({ status, headers });
+                    resolveEntryHead(entry, status, headers);
                 }
                 armEntryTimer(msg.request_id, entry);
             } else if (msg.type === 'chunk') {
@@ -226,8 +285,7 @@ export function createLukerDelivery({ reconnectBackoffMs = DEFAULT_RECONNECT_BAC
                 // Fallback: if head frame never arrived (dispatch bug / very
                 // old server), resolve with 200 so the caller doesn't hang.
                 if (!entry.headResolved) {
-                    entry.headResolved = true;
-                    entry.resolveHead({ status: 200, headers: {} });
+                    resolveEntryHead(entry, 200, {});
                 }
                 const bytes = Uint8Array.from(atob(msg.data), c => c.charCodeAt(0));
                 try { entry.controller.enqueue(bytes); } catch { /* ignore */ }
@@ -236,8 +294,7 @@ export function createLukerDelivery({ reconnectBackoffMs = DEFAULT_RECONNECT_BAC
                 detachAbortListener(entry);
                 if (typeof msg.seq === 'number') entry.lastSeq = msg.seq;
                 if (!entry.headResolved) {
-                    entry.headResolved = true;
-                    entry.resolveHead({ status: 200, headers: {} });
+                    resolveEntryHead(entry, 200, {});
                 }
                 try { entry.controller.close(); } catch { /* ignore */ }
                 pending.delete(msg.request_id);
@@ -269,13 +326,16 @@ export function createLukerDelivery({ reconnectBackoffMs = DEFAULT_RECONNECT_BAC
                 // If head hasn't resolved, surface as HTTP 502 with the
                 // error message as body so callers can do `await response.text()`
                 // or `await response.json()` for diagnostics without hanging.
-                // If head already resolved (error mid-stream), error the
-                // caller's stream so `for await response.body` throws.
+                // After a non-2xx head this is the upstream HTTP failure body;
+                // after a 2xx head it is a mid-stream transport failure.
                 if (!entry.headResolved) {
-                    entry.headResolved = true;
                     const errMsg = msg.message || msg.code || 'ws delivery error';
-                    entry.resolveHead({ status: 502, headers: { 'content-type': 'text/plain' } });
+                    resolveEntryHead(entry, 502, { 'content-type': 'text/plain' });
                     try { entry.controller.enqueue(new TextEncoder().encode(errMsg)); } catch { /* ignore */ }
+                    try { entry.controller.close(); } catch { /* ignore */ }
+                } else if (Number.isFinite(entry.headStatus) && (entry.headStatus < 200 || entry.headStatus >= 300)) {
+                    const body = createUpstreamErrorResponseBody(msg);
+                    try { entry.controller.enqueue(new TextEncoder().encode(body)); } catch { /* ignore */ }
                     try { entry.controller.close(); } catch { /* ignore */ }
                 } else {
                     try { entry.controller.error(new Error(msg.message || msg.code || 'ws delivery error')); } catch { /* ignore */ }
@@ -369,6 +429,7 @@ export function createLukerDelivery({ reconnectBackoffMs = DEFAULT_RECONNECT_BAC
             resolveHead,
             rejectHead,
             headResolved: false,
+            headStatus: null,
             timeoutMs: Number.isFinite(Number(options.timeoutMs)) && Number(options.timeoutMs) > 0
                 ? Math.floor(Number(options.timeoutMs))
                 : 0,
@@ -708,6 +769,9 @@ export function installFetchProxy(delivery, options = {}) {
             'content-type': 'text/event-stream',
             ...(head.headers || {}),
         };
+        if (head.status < 200 || head.status >= 300) {
+            mergedHeaders['content-type'] = 'application/json';
+        }
         return new Response(stream, {
             status: head.status || 200,
             headers: mergedHeaders,

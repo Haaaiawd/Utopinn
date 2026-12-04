@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import util from 'node:util';
 import { jest } from '@jest/globals';
 import { dispatchOpenAICompatible } from '../../../src/luker-dispatch/providers/chat-completions/openai-compatible.js';
 import { CHAT_COMPLETION_SOURCES } from '../../../src/constants.js';
@@ -522,28 +523,47 @@ describe('dispatchOpenAICompatible', () => {
         expect(ctx._emitted[ctx._emitted.length - 1].kind).toBe('end');
     });
 
-    test('upstream non-2xx: surfaces status+body via head+chunk+end (no emit.error)', async () => {
+    test('upstream non-2xx: emits structured error after head, never as body chunks or end', async () => {
         const ctx = fakeCtx({
             secretMap: { api_key_openai: 'oa-key' },
             onFetch: jest.fn(async () => new Response('{"error":{"message":"bad key"}}', {
-                status: 401, headers: { 'content-type': 'application/json' },
+                status: 401, headers: { 'content-type': 'application/json', 'retry-after': '12' },
             })),
         });
         await dispatchOpenAICompatible(ctx);
-
-        const errs = ctx._emitted.filter(e => e.kind === 'error');
-        expect(errs).toHaveLength(0);
 
         const heads = ctx._emitted.filter(e => e.kind === 'head');
         expect(heads).toHaveLength(1);
         expect(heads[0].data.status).toBe(401);
 
-        const chunks = ctx._emitted.filter(e => e.kind === 'chunk');
-        expect(chunks).toHaveLength(1);
-        expect(new TextDecoder().decode(chunks[0].data)).toBe('{"error":{"message":"bad key"}}');
+        const errs = ctx._emitted.filter(e => e.kind === 'error');
+        expect(errs).toHaveLength(1);
+        expect(errs[0].error.code).toBe('upstream_error');
+        expect(errs[0].error.upstreamStatus).toBe(401);
+        expect(errs[0].error.errorClass).toBe('auth');
+        expect(errs[0].error.bodySnippet).toContain('bad key');
 
-        expect(ctx._emitted.filter(e => e.kind === 'end')).toHaveLength(1);
+        expect(ctx._emitted.filter(e => e.kind === 'chunk')).toHaveLength(0);
+        expect(ctx._emitted.filter(e => e.kind === 'end')).toHaveLength(0);
         expect(ctx.inspection.fail).toHaveBeenCalled();
+    });
+
+    test('request debug logging keeps full prompts and credentials out of logs', async () => {
+        const secretPrompt = 'PROMPT_CONTENT_MUST_NOT_APPEAR_IN_DEBUG_LOGS';
+        const debugSpy = jest.spyOn(console, 'debug').mockImplementation(() => {});
+        try {
+            const ctx = fakeCtx({
+                secretMap: { api_key_openai: 'oa-key' },
+                body: { messages: [{ role: 'user', content: secretPrompt }] },
+            });
+            await dispatchOpenAICompatible(ctx);
+            const logged = util.inspect(debugSpy.mock.calls, { depth: 8 });
+            expect(logged).not.toContain(secretPrompt);
+            expect(logged).not.toContain('oa-key');
+            expect(logged).not.toContain('Authorization');
+        } finally {
+            debugSpy.mockRestore();
+        }
     });
 
     test('missing apiKey (OPENAI, no proxy/base): emits error, no fetch', async () => {

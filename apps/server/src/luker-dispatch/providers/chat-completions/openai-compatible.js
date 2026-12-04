@@ -59,6 +59,7 @@ import {
     renameAssistantReasoningToReasoningContent,
 } from '../../../prompt-converters.js';
 import { pipeResponseBodyToEmit } from '../../response-stream.js';
+import { createUpstreamHttpError } from '../../upstream-errors.js';
 import { GeminiHistoryCache } from '../../gemini-history-cache.js';
 import { resolveEffectiveApiKey } from '../../../request-inspector.js';
 import { resolveOpenAIEffort, passthroughReasoningEffort, applyReasoningExclude, normalizeReasoningToken } from './reasoning-params.js';
@@ -850,12 +851,18 @@ export async function dispatchOpenAICompatible(ctx) {
         };
         ctx.inspection.attach(endpointUrl, resolveEffectiveApiKey(requestHeaders, apiKey, ['authorization']), requestBody);
 
-        console.debug('Chat Completion request:', requestBody);
+        const serializedRequestBody = JSON.stringify(requestBody);
+        console.debug('Chat Completion request summary:', {
+            model: requestBody.model,
+            stream: Boolean(requestBody.stream),
+            messageCount: Array.isArray(requestBody.messages) ? requestBody.messages.length : 0,
+            bodyBytes: Buffer.byteLength(serializedRequestBody, 'utf8'),
+        });
 
         const resp = await ctx.fetch(endpointUrl, {
             method: 'POST',
             headers: requestHeaders,
-            body: JSON.stringify(requestBody),
+            body: serializedRequestBody,
             signal: ctx.signal,
         });
 
@@ -869,21 +876,20 @@ export async function dispatchOpenAICompatible(ctx) {
         if (!resp.ok) {
             let errText = '';
             try { errText = await resp.text(); } catch { /* body already consumed */ }
-            console.error('Chat completion request error: ', errText);
-            const msg = `OpenAI-compatible upstream ${resp.status}: ${errText}`;
-            const err = new Error(msg);
+            const err = createUpstreamHttpError({
+                providerName: 'OpenAI-compatible',
+                status: resp.status,
+                statusText: resp.statusText,
+                bodyText: errText,
+                secrets: [apiKey],
+            });
+            console.error('Chat completion upstream error:', {
+                status: err.upstreamStatus,
+                errorClass: err.errorClass,
+                bodySnippet: err.bodySnippet,
+            });
             ctx.inspection.fail(err, resp?.status ?? 502);
-            // Surface upstream status + body to the client via chunk + end
-            // (head already emitted above). Client sees
-            // Response.status=<upstream> and Response.body readable so
-            // callers can do `await response.text()` or
-            // `await response.json()` for structured error inspection
-            // (matches legacy handler shape which returned
-            // `.status(4xx).send({error:{...}})`).
-            if (errText) {
-                ctx.emit.chunk(new TextEncoder().encode(errText));
-            }
-            ctx.emit.end();
+            ctx.emit.error(err);
             return;
         }
 
