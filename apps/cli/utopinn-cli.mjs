@@ -627,6 +627,7 @@ async function streamJob(jobId, { onDelta, onReasoning, fromSeq = 1, waitMs = DE
     // 返回 { streamed, frames, error?, tailLuker }
     const result = { streamed: '', reasoned: '', frames: { head: 0, chunk: 0, end: 0, error: 0 }, error: null, tailLuker: null, lastSeq: 0 };
     let sseBuf = '';
+    const utf8Decoder = new TextDecoder();
     let ws;
     let doneResolve;
     const done = new Promise(r => { doneResolve = r; });
@@ -650,7 +651,7 @@ async function streamJob(jobId, { onDelta, onReasoning, fromSeq = 1, waitMs = DE
             if (typeof f.seq === 'number') result.lastSeq = Math.max(result.lastSeq, f.seq);
             result.frames[f.type] = (result.frames[f.type] ?? 0) + 1;
             if (f.type === 'chunk') {
-                sseBuf += Buffer.from(f.data, 'base64').toString('utf8');
+                sseBuf += utf8Decoder.decode(Buffer.from(f.data, 'base64'), { stream: true });
                 let i;
                 while ((i = sseBuf.indexOf('\n')) >= 0) {
                     const line = sseBuf.slice(0, i).replace(/\r$/, '');
@@ -693,6 +694,7 @@ async function streamJob(jobId, { onDelta, onReasoning, fromSeq = 1, waitMs = DE
         } else if (ws.readyState === WebSocket.CLOSED) break;
     }
     try { ws.close(1000); } catch { /* already gone */ }
+    sseBuf += utf8Decoder.decode();
     // SSE 尾残留
     if (sseBuf.includes('data:')) {
         for (const line of sseBuf.split('\n')) {

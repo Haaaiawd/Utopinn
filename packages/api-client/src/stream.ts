@@ -15,7 +15,7 @@ import type {
     WsServerMessage,
     WsSubscribeErrorFrame,
 } from '@utopinn/protocol';
-import { decodeBase64Utf8 } from './base64.js';
+import { decodeBase64Bytes } from './base64.js';
 
 // ─── WebSocket abstraction ───────────────────────────────────────────────
 
@@ -220,6 +220,7 @@ export async function streamJobEvents(
         frames: { head: 0, chunk: 0, end: 0, error: 0 },
         lastSeq: 0, error: null, tailLuker: null,
     };
+    const utf8Decoder = new TextDecoder();
     const decoder = new SseDeltaDecoder();
     let ws: WebSocketLike | undefined;
     let closedByUs = false;
@@ -259,7 +260,8 @@ export async function streamJobEvents(
             result.frames[f.type] = (result.frames[f.type] ?? 0) + 1;
             opts.onFrame?.(f);
             if (f.type === 'chunk') {
-                for (const p of decoder.push(decodeBase64Utf8(f.data))) emitDelta(p);
+                const text = utf8Decoder.decode(decodeBase64Bytes(f.data), { stream: true });
+                for (const p of decoder.push(text)) emitDelta(p);
             } else if (f.type === 'error') {
                 result.error = f;
                 opts.onError?.(f);
@@ -306,6 +308,7 @@ export async function streamJobEvents(
     closedByUs = true;
     opts.signal?.removeEventListener('abort', onAbort);
     try { ws!.close(1000); } catch { /* already gone */ }
+    for (const p of decoder.push(utf8Decoder.decode())) emitDelta(p);
     // SSE 尾残留(流尾不带 \n 的 data 行)
     for (const p of decoder.flush()) emitDelta(p);
     return result;
