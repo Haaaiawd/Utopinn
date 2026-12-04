@@ -6,7 +6,10 @@
 // identically across the four storage engines before any endpoint depends
 // on it.
 
-import { CONTRACT_HARNESSES } from '../harness/contract-harness.js';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { CONTRACT_HARNESSES, makeTempFsEngineHarness } from '../harness/contract-harness.js';
 import { PresetRepo } from '../../../src/storage/repositories/preset-repo.js';
 import { NamedDocRepo } from '../../../src/storage/repositories/named-doc-repo.js';
 import { WorldInfoRepo } from '../../../src/storage/repositories/world-info-repo.js';
@@ -51,6 +54,43 @@ describe.each(CONTRACT_HARNESSES)('PresetRepo.listWithDocs on $name', ({ make })
 
     test('throws on invalid apiId', async () => {
         await expect(repo.listWithDocs(h.handle, 'not-an-api')).rejects.toThrow(/invalid apiId/);
+    });
+});
+
+// FsEngine-only: SQL engines cannot hold a corrupt JSON blob, so the
+// tolerant-mode contract (PR #88 review — one unreadable preset must not
+// block the startup batch) is pinned where it can actually happen.
+describe('PresetRepo.listWithDocs tolerant mode on FsEngine', () => {
+    let h; let repo;
+    beforeEach(async () => {
+        h = await makeTempFsEngineHarness();
+        repo = new PresetRepo({ engine: h.engine });
+        fs.mkdirSync(h.dirs.openAI_Settings, { recursive: true });
+        await repo.save(h.handle, 'openai', 'Default', { marker: 'ok' });
+        fs.writeFileSync(path.join(h.dirs.openAI_Settings, 'Corrupt.json'), '{ not json');
+    });
+    afterEach(async () => { if (h) await h.cleanup(); });
+
+    test('strict mode still rejects on the corrupt file', async () => {
+        await expect(repo.listWithDocs(h.handle, 'openai'))
+            .rejects.toMatchObject({ code: 'PRESET_DOCUMENT_INVALID' });
+    });
+
+    test('tolerant mode keeps every name, omits only the bad doc', async () => {
+        const out = await repo.listWithDocs(h.handle, 'openai', { tolerant: true });
+        expect(out).toEqual([
+            { name: 'Corrupt' },
+            { name: 'Default', doc: { marker: 'ok' } },
+        ]);
+    });
+
+    test('tolerant results never leak into the strict cache', async () => {
+        const tolerantOut = await repo.listWithDocs(h.handle, 'openai', { tolerant: true });
+        expect(tolerantOut).toHaveLength(2);
+        // The tolerant call populated its own cache bucket; a strict caller
+        // must still observe the failure, not inherit the degraded batch.
+        await expect(repo.listWithDocs(h.handle, 'openai'))
+            .rejects.toMatchObject({ code: 'PRESET_DOCUMENT_INVALID' });
     });
 });
 

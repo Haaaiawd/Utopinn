@@ -295,6 +295,7 @@ export interface TheaterSceneState {
 
 export interface PresetListItem {
     name: string;
+    doc?: PresetDocument;
 }
 export interface PresetListResponse {
     items: PresetListItem[];

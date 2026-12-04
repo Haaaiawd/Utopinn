@@ -432,6 +432,42 @@ test('GET /presets — apiId validation + list', async () => {
     const bad = await api('/api/utopinn/presets?apiId=bogus');
     assert.equal(bad.status, 400);
     assert.match(bad.body.error, /apiId/);
+
+    const withDocs = await api('/api/utopinn/presets?apiId=openai&includeDocs=1');
+    assert.equal(withDocs.status, 200);
+    assert.equal(withDocs.body.total, 1);
+    assert.equal(withDocs.body.items[0].name, 'Default');
+    assert.equal(withDocs.body.items[0].doc.openai_model, 'gpt-test');
+});
+
+// PR #88 review:批量水合必须容忍单个损坏预设 —— 名字保留、doc 省略,
+// 不允许一个坏文件把整个请求打成 5xx(否则前端选择器停在 mock/stale)。
+test('GET /presets?includeDocs=1 — corrupt preset degrades to name-only item', async () => {
+    const corruptPath = path.join(dirs.openAI_Settings, 'Corrupt.json');
+    fs.writeFileSync(corruptPath, '{ this is not json');
+    try {
+        const res = await api('/api/utopinn/presets?apiId=openai&includeDocs=1');
+        assert.equal(res.status, 200);
+        assert.equal(res.body.total, 2);
+        const byName = Object.fromEntries(res.body.items.map((i) => [i.name, i]));
+        // 有效预设 doc 完整可达 —— 是真服务端数据,不是 mock/降级空响应
+        assert.equal(byName.Default.doc.openai_model, 'gpt-test');
+        // 坏项名称仍在列表,doc 键缺席 —— 不能被误当成有效空文档
+        assert.ok('Corrupt' in byName);
+        assert.ok(!('doc' in byName.Corrupt));
+
+        // 严格契约不破:单项读取同一坏文件仍报读取失败(非 200/空 doc)
+        const single = await api('/api/utopinn/presets/Corrupt?apiId=openai');
+        assert.equal(single.status, 500);
+        assert.ok(single.body.error);
+
+        // 纯名称清单(不带 doc)本就逐名枚举,坏项同样可见
+        const namesOnly = await api('/api/utopinn/presets?apiId=openai');
+        assert.equal(namesOnly.status, 200);
+        assert.deepEqual(namesOnly.body.items.map((i) => i.name), ['Corrupt', 'Default']);
+    } finally {
+        fs.rmSync(corruptPath, { force: true });
+    }
 });
 
 test('GET /presets/:name — doc; 404 missing', async () => {
@@ -459,6 +495,21 @@ test('GET /worlds — list + doc + 404', async () => {
 
     const missing = await api('/api/utopinn/worlds/ghost');
     assert.equal(missing.status, 404);
+
+    await getWorldInfoRepo().save(HANDLE, 'ETagBook', { entries: { '0': { uid: 0, content: 'Before' } } });
+    const first = await fetch(`${BASE}/api/utopinn/worlds/ETagBook`);
+    const etag = first.headers.get('etag');
+    assert.equal(first.status, 200);
+    assert.ok(etag);
+    const revalidated = await fetch(`${BASE}/api/utopinn/worlds/ETagBook`, { headers: { 'if-none-match': etag } });
+    assert.equal(revalidated.status, 304);
+    await revalidated.arrayBuffer();
+    const changed = await getWorldInfoRepo().get(HANDLE, 'ETagBook');
+    changed.entries['0'].content = 'After';
+    await getWorldInfoRepo().save(HANDLE, 'ETagBook', changed);
+    const afterWrite = await fetch(`${BASE}/api/utopinn/worlds/ETagBook`, { headers: { 'if-none-match': etag } });
+    assert.equal(afterWrite.status, 200);
+    assert.equal((await afterWrite.json()).doc.entries['0'].content, 'After');
 });
 
 // ---------- Personas ----------

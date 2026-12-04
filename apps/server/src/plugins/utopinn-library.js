@@ -10,7 +10,7 @@
  * pattern 形。插件 inject webServer:服务未提供时整个插件等待,
  * 不会出现半挂状态。
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -143,6 +143,17 @@ export function safeName(raw, field) {
         throw new InvalidArgumentError('charDir is a reserved name');
     }
     return name;
+}
+
+function sendSessionJsonWithETag(request, response, { resource, value }) {
+    const text = JSON.stringify(value);
+    const etag = `W/"${createHash('sha256').update(JSON.stringify([String(request.user?.profile?.handle || ''), resource, text])).digest('hex')}"`;
+    response.set('Cache-Control', 'private, no-cache, max-age=1');
+    response.set('Content-Type', 'application/json; charset=utf-8');
+    response.set('ETag', etag);
+    const candidates = String(request.headers['if-none-match'] || '').split(',').map((v) => v.trim());
+    if (candidates.includes(etag)) return response.status(304).end();
+    return response.send(text);
 }
 
 /** 统一错误出口:InvalidArgumentError→400,NotFoundError→404,ConflictError→409,patch 语义错→对应映射,其余→500。 */
@@ -1093,10 +1104,15 @@ export function apply(ctx) {
     reg(`${P}/presets`, async function (request, response) {
         try {
             const apiId = presetApiId(request.query.apiId);
-            const entries = await getPresetRepo().list(request.user.profile.handle, apiId);
-            const items = entries
-                .map((entry) => ({ name: entry?.key?.name }))
-                .filter((item) => typeof item.name === 'string' && item.name.length > 0);
+            const includeDocs = ['1', 'true', 'yes'].includes(String(request.query.includeDocs || '').toLowerCase());
+            const repo = getPresetRepo();
+            const items = includeDocs
+                // tolerant:启动批量水合容忍单个损坏预设 —— 名字保留、doc 省略,
+                // 不让一个坏文件把整个选择器打回 mock/stale(PR #88 review)。
+                ? (await repo.listWithDocs(request.user.profile.handle, apiId, { fresh: true, tolerant: true })).map((entry) => ({ name: entry.name, doc: entry.doc }))
+                : (await repo.list(request.user.profile.handle, apiId))
+                    .map((entry) => ({ name: entry?.key?.name }))
+                    .filter((item) => typeof item.name === 'string' && item.name.length > 0);
             items.sort((a, b) => a.name.localeCompare(b.name));
             return response.send({ items, total: items.length, apiId });
         } catch (error) {
@@ -1171,7 +1187,10 @@ export function apply(ctx) {
                 return response.status(404).send({ error: `World book not found: ${requested}` });
             }
             const canonical = await repo.resolveName(handle, requested);
-            return response.send({ name: canonical ?? requested, doc });
+            return sendSessionJsonWithETag(request, response, {
+                resource: `world:${canonical ?? requested}`,
+                value: { name: canonical ?? requested, doc },
+            });
         } catch (error) {
             return sendError(response, error, 'utopinn/worlds get');
         }

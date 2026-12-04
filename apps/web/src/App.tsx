@@ -16,7 +16,7 @@ import { invalidateCharDocs, listCharacters, type CardItem } from './api/charact
 import { listProfiles, type ActiveModelPointer, type ConnectionProfile } from './api/connection';
 import { fileToDraft, MAX_IMPORT_BYTES, type ImportDraft } from './api/import';
 import { listPersonas, type ActivePersona, type PersonaItem } from './api/personas';
-import { getPreset, listPresets, type PresetDocument } from './api/presets';
+import { listPresets, type PresetDocument } from './api/presets';
 import { getSettings, patchSettings } from './api/settings';
 import { listBackgrounds } from './api/backgrounds';
 import { listWorlds } from './api/worlds';
@@ -554,7 +554,7 @@ function Shell() {
         const [stRes, mdRes, prRes, wlRes, bgRes] = await Promise.allSettled([
             getSettings(),
             listProfiles(),
-            listPresets('openai'),
+            listPresets('openai', { includeDocs: true }),
             listWorlds(),
             listBackgrounds(),
         ]);
@@ -665,10 +665,7 @@ function Shell() {
             const cfgPresetRaw = str(st?.preset_settings_openai) || str(oai.preset_settings_openai);
             const cfgPreset = cfgPresetRaw.replace(/\.json$/i, '');
             const chosen = (cfgPreset && names.includes(cfgPreset) ? cfgPreset : names[0]) ?? '';
-            const docs = await Promise.all(names.slice(0, 24).map(async (n) => {
-                try { return { name: n, doc: (await getPreset(n, 'openai')).doc }; }
-                catch { return { name: n, doc: null }; }
-            }));
+            const docs = prRes.value.items.slice(0, 24).map((item) => ({ name: item.name, doc: item.doc ?? null }));
             const builtPresets: PresetItem[] = docs.map(({ name, doc }) => {
                 const d = (doc ?? {}) as Record<string, unknown>;
                 return {

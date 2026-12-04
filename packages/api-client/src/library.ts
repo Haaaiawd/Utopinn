@@ -161,8 +161,8 @@ export class LibraryApi {
     // ── presets(apiId 族,默认 openai)────────────────────────────────────
 
     /** CLI `presets` */
-    presets(apiId = 'openai'): Promise<PresetListResponse> {
-        return this.client.request(`${P}/presets`, { query: { apiId } });
+    presets(apiId = 'openai', opts: { includeDocs?: boolean } = {}): Promise<PresetListResponse> {
+        return this.client.request(`${P}/presets`, { query: { apiId, includeDocs: opts.includeDocs ? '1' : undefined } });
     }
 
     /** CLI `preset-get` */
