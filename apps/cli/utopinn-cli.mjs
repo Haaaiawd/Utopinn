@@ -568,6 +568,30 @@ function groupAssistantFloor({ member, text, jobId, model, genStarted, genFinish
 }
 
 // ═══ 生成引擎(POST → ticket → WS resume → 帧 → 写盘 → 状态轮询)═══
+/** Gemini native SSE:candidates[0].content.parts[*].text;thought:true/兼容 thinking 形归 reasoning。 */
+function parseGeminiNativeDelta(j) {
+    const parts = j?.candidates?.[0]?.content?.parts;
+    if (!Array.isArray(parts)) return null;
+    let delta = '';
+    let reasoning = '';
+    for (const part of parts) {
+        if (!part || typeof part !== 'object') continue;
+        const text = typeof part.text === 'string' ? part.text : '';
+        const thoughtString = typeof part.thought === 'string' ? part.thought : '';
+        const thinkingString = typeof part.thinking === 'string' ? part.thinking : '';
+        if (thoughtString || thinkingString) {
+            reasoning += thoughtString || thinkingString;
+            continue;
+        }
+        if (!text) continue;
+        const isThought = part.thought === true || part.thinking === true
+            || part.type === 'thought' || part.type === 'thinking';
+        if (isThought) reasoning += text;
+        else delta += text;
+    }
+    return (delta || reasoning) ? { delta, reasoning } : null;
+}
+
 function parseSSEDelta(line) {
     if (!line.startsWith('data:')) return null;
     const payload = line.slice(5).trim();
@@ -579,6 +603,8 @@ function parseSSEDelta(line) {
         const delta = d.content ?? j.choices?.[0]?.text ?? '';
         const reasoning = typeof d.reasoning_content === 'string' ? d.reasoning_content : '';
         if (delta || reasoning) return { delta, reasoning };
+        const gemini = parseGeminiNativeDelta(j);
+        if (gemini) return gemini;
         // TASK-037 非 openai 源原生帧:novel/koboldcpp {token:"…"},
         // ooba textgen {token:{text:"…",…}},{results:[{text}]} 终包/非流式
         if (j.token !== undefined && j.token !== null) {
@@ -601,6 +627,7 @@ async function streamJob(jobId, { onDelta, onReasoning, fromSeq = 1, waitMs = DE
     // 返回 { streamed, frames, error?, tailLuker }
     const result = { streamed: '', reasoned: '', frames: { head: 0, chunk: 0, end: 0, error: 0 }, error: null, tailLuker: null, lastSeq: 0 };
     let sseBuf = '';
+    const utf8Decoder = new TextDecoder();
     let ws;
     let doneResolve;
     const done = new Promise(r => { doneResolve = r; });
@@ -624,7 +651,7 @@ async function streamJob(jobId, { onDelta, onReasoning, fromSeq = 1, waitMs = DE
             if (typeof f.seq === 'number') result.lastSeq = Math.max(result.lastSeq, f.seq);
             result.frames[f.type] = (result.frames[f.type] ?? 0) + 1;
             if (f.type === 'chunk') {
-                sseBuf += Buffer.from(f.data, 'base64').toString('utf8');
+                sseBuf += utf8Decoder.decode(Buffer.from(f.data, 'base64'), { stream: true });
                 let i;
                 while ((i = sseBuf.indexOf('\n')) >= 0) {
                     const line = sseBuf.slice(0, i).replace(/\r$/, '');
@@ -667,6 +694,7 @@ async function streamJob(jobId, { onDelta, onReasoning, fromSeq = 1, waitMs = DE
         } else if (ws.readyState === WebSocket.CLOSED) break;
     }
     try { ws.close(1000); } catch { /* already gone */ }
+    sseBuf += utf8Decoder.decode();
     // SSE 尾残留
     if (sseBuf.includes('data:')) {
         for (const line of sseBuf.split('\n')) {

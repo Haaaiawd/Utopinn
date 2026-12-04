@@ -46,6 +46,24 @@ test('parseSseDeltaLine: delta/reasoning/luker/done, comments ignored', () => {
     assert.equal(parseSseDeltaLine('data: {bad json'), null);
 });
 
+test('parseSseDeltaLine: Gemini native text/thought parts, metadata frames stay empty', () => {
+    assert.deepEqual(
+        parseSseDeltaLine('data: {"candidates":[{"content":{"parts":[{"text":"he"}]}}]}'),
+        { delta: 'he', reasoning: '' });
+    assert.deepEqual(
+        parseSseDeltaLine('data: {"candidates":[{"content":{"parts":[{"text":"he"},{"text":"inner","thought":true},{"text":"llo"}]}}]}'),
+        { delta: 'hello', reasoning: 'inner' });
+    assert.deepEqual(
+        parseSseDeltaLine('data: {"candidates":[{"content":{"parts":[{"thinking":"summary"}]}}]}'),
+        { delta: '', reasoning: 'summary' });
+    assert.equal(
+        parseSseDeltaLine('data: {"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"totalTokenCount":3}}'),
+        null);
+    assert.equal(
+        parseSseDeltaLine('data: {"candidates":[{"content":{"parts":[]}}]}'),
+        null);
+});
+
 test('SseDeltaDecoder: byte-split chunks accumulate correctly + flush tail', () => {
     const d = new SseDeltaDecoder();
     // split mid-line: 'data: {"cho' + 'ices":...'
@@ -59,6 +77,9 @@ test('SseDeltaDecoder: byte-split chunks accumulate correctly + flush tail', () 
     const d2 = new SseDeltaDecoder();
     assert.deepEqual(d2.push('data: {"choices":[{"delta":{"content":"tail"}}]}'), []);
     assert.equal(d2.flush()[0].delta, 'tail');
+    const d3 = new SseDeltaDecoder();
+    assert.deepEqual(d3.push('data: {"candidates":[{"content":{"parts":[{"text":"native-tail"}]}}]}'), []);
+    assert.equal(d3.flush()[0].delta, 'native-tail');
 });
 
 test('base64 portable round-trip (pure-js path exercised too)', () => {
@@ -132,6 +153,87 @@ test('streamJob: ticket→protocol handshake, resume, ping→pong, deltas, end',
     assert.equal(result.frames.end, 1);
     assert.equal(result.error, null);
     assert.deepEqual(deltas, ['Hello, ', 'world']);
+});
+
+test('streamJob: Gemini native SSE frames accumulate text and reasoning incrementally', async () => {
+    const geminiSse = (parts) => `data: ${JSON.stringify({ candidates: [{ content: { parts } }] })}\n\n`;
+    const frames = [
+        { type: 'chunk', request_id: 'jg', seq: 1, data: b64(geminiSse([{ text: 'inner ', thought: true }])) },
+        { type: 'chunk', request_id: 'jg', seq: 2, data: b64(geminiSse([{ text: 'he' }, { text: 'llo' }])) },
+        { type: 'chunk', request_id: 'jg', seq: 3, data: b64('data: {"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"totalTokenCount":8}}\n\n') },
+        { type: 'end', request_id: 'jg', seq: 4 },
+    ];
+    const factory = fakeWsFactory(frames);
+    const deltas = [];
+    const thoughts = [];
+    const result = await streamJobEvents({
+        ticket: async () => 't', wsUrl: () => 'ws://s', wsFactory: () => factory,
+    }, 'jg', { onDelta: (d) => deltas.push(d), onReasoning: (d) => thoughts.push(d), waitMs: 5_000 });
+    assert.equal(result.streamed, 'hello');
+    assert.equal(result.reasoned, 'inner ');
+    assert.deepEqual(deltas, ['hello']);
+    assert.deepEqual(thoughts, ['inner ']);
+    assert.equal(result.error, null);
+});
+
+const splitSseAfterFirstUtf8Byte = (sse, char = '你') => {
+    const bytes = Buffer.from(sse, 'utf8');
+    const charBytes = Buffer.from(char, 'utf8');
+    const at = bytes.indexOf(charBytes);
+    assert.notEqual(at, -1, 'test fixture must contain the target character');
+    const split = at + 1;
+    return [bytes.subarray(0, split), bytes.subarray(split)];
+};
+
+test('streamJob: UTF-8 character split across WS byte chunks decodes without replacement', async () => {
+    const sse = `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: '你好' }] } }] })}\n\n`;
+    const [first, second] = splitSseAfterFirstUtf8Byte(sse);
+    const frames = [
+        { type: 'chunk', request_id: 'jutf8', seq: 1, data: first.toString('base64') },
+        { type: 'chunk', request_id: 'jutf8', seq: 2, data: second.toString('base64') },
+        { type: 'end', request_id: 'jutf8', seq: 3 },
+    ];
+    const deltas = [];
+    const result = await streamJobEvents({
+        ticket: async () => 't', wsUrl: () => 'ws://s', wsFactory: () => fakeWsFactory(frames),
+    }, 'jutf8', { onDelta: (d) => deltas.push(d), waitMs: 5_000 });
+    assert.equal(result.streamed, '你好');
+    assert.deepEqual(deltas, ['你好']);
+    assert.equal((result.streamed.match(/\uFFFD/g) ?? []).length, 0);
+    assert.equal(result.error, null);
+});
+
+test('streamJob: UTF-8 split inside Gemini reasoning survives byte chunking', async () => {
+    const sse = `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: '你好', thought: true }] } }] })}\n\n`;
+    const [first, second] = splitSseAfterFirstUtf8Byte(sse);
+    const frames = [
+        { type: 'chunk', request_id: 'jreason', seq: 1, data: first.toString('base64') },
+        { type: 'chunk', request_id: 'jreason', seq: 2, data: second.toString('base64') },
+        { type: 'end', request_id: 'jreason', seq: 3 },
+    ];
+    const thoughts = [];
+    const result = await streamJobEvents({
+        ticket: async () => 't', wsUrl: () => 'ws://s', wsFactory: () => fakeWsFactory(frames),
+    }, 'jreason', { onReasoning: (d) => thoughts.push(d), waitMs: 5_000 });
+    assert.equal(result.reasoned, '你好');
+    assert.deepEqual(thoughts, ['你好']);
+    assert.equal((result.reasoned.match(/\uFFFD/g) ?? []).length, 0);
+    assert.equal(result.streamed, '');
+});
+
+test('streamJob: decoder drain precedes SSE flush-tail without trailing newline', async () => {
+    const sse = `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'tail-你好' }] } }] })}`;
+    const [first, second] = splitSseAfterFirstUtf8Byte(sse);
+    const frames = [
+        { type: 'chunk', request_id: 'jtail', seq: 1, data: first.toString('base64') },
+        { type: 'chunk', request_id: 'jtail', seq: 2, data: second.toString('base64') },
+        { type: 'end', request_id: 'jtail', seq: 3 },
+    ];
+    const result = await streamJobEvents({
+        ticket: async () => 't', wsUrl: () => 'ws://s', wsFactory: () => fakeWsFactory(frames),
+    }, 'jtail', { waitMs: 5_000 });
+    assert.equal(result.streamed, 'tail-你好');
+    assert.equal((result.streamed.match(/\uFFFD/g) ?? []).length, 0);
 });
 
 test('streamJob: job error frame surfaces via onError + result.error', async () => {

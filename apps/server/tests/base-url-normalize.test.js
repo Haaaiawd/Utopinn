@@ -11,6 +11,8 @@ describe('normalizeProviderBaseUrl', () => {
         ['openai', 'https://api.openai.com/v1/responses', 'https://api.openai.com/v1'],
         ['openai', 'https://proxy.example.com/openai', 'https://proxy.example.com/openai/v1'],
         ['custom', 'https://proxy.example.com/v1/chat/completions', 'https://proxy.example.com/v1'],
+        ['custom', 'https://generativelanguage.googleapis.com/v1beta/openai/', 'https://generativelanguage.googleapis.com/v1beta/openai'],
+        ['custom', 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', 'https://generativelanguage.googleapis.com/v1beta/openai'],
         ['openai_responses', 'https://api.openai.com/v1/responses', 'https://api.openai.com/v1'],
 
         // Anthropic.

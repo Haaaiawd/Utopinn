@@ -15,7 +15,7 @@ import type {
     WsServerMessage,
     WsSubscribeErrorFrame,
 } from '@utopinn/protocol';
-import { decodeBase64Utf8 } from './base64.js';
+import { decodeBase64Bytes } from './base64.js';
 
 // ─── WebSocket abstraction ───────────────────────────────────────────────
 
@@ -46,6 +46,49 @@ export interface SseDelta {
     done?: boolean;
 }
 
+interface GeminiNativePayload {
+    candidates?: {
+        content?: {
+            parts?: {
+                text?: unknown;
+                thought?: unknown;
+                thinking?: unknown;
+                type?: unknown;
+            }[];
+        };
+    }[];
+}
+
+/**
+ * Gemini native stream frames (`streamGenerateContent?alt=sse`) carry text in
+ * candidates[0].content.parts rather than OpenAI choices. Thought parts are
+ * marked with `thought: true` in the native API; tolerate `thinking` spellings
+ * as additive input shapes without letting metadata-only frames masquerade as
+ * empty deltas.
+ */
+function parseGeminiNativeDelta(j: GeminiNativePayload): SseDelta | null {
+    const parts = j.candidates?.[0]?.content?.parts;
+    if (!Array.isArray(parts)) return null;
+    let delta = '';
+    let reasoning = '';
+    for (const part of parts) {
+        if (!part || typeof part !== 'object') continue;
+        const text = typeof part.text === 'string' ? part.text : '';
+        const thoughtString = typeof part.thought === 'string' ? part.thought : '';
+        const thinkingString = typeof part.thinking === 'string' ? part.thinking : '';
+        if (thoughtString || thinkingString) {
+            reasoning += thoughtString || thinkingString;
+            continue;
+        }
+        if (!text) continue;
+        const isThought = part.thought === true || part.thinking === true
+            || part.type === 'thought' || part.type === 'thinking';
+        if (isThought) reasoning += text;
+        else delta += text;
+    }
+    return (delta || reasoning) ? { delta, reasoning } : null;
+}
+
 /**
  * Parse ONE SSE line (`data: …`). Returns null for comments/event lines/keepalives.
  * Mirrors CLI parseSSEDelta exactly.
@@ -55,7 +98,7 @@ export function parseSseDeltaLine(line: string): SseDelta | null {
     const payload = line.slice(5).trim();
     if (payload === '[DONE]') return { done: true };
     try {
-        const j = JSON.parse(payload) as {
+        const j = JSON.parse(payload) as GeminiNativePayload & {
             luker?: unknown;
             choices?: { delta?: { content?: string; reasoning_content?: string }; message?: { content?: string; reasoning_content?: string }; text?: string }[];
         };
@@ -63,7 +106,8 @@ export function parseSseDeltaLine(line: string): SseDelta | null {
         const d = j.choices?.[0]?.delta ?? j.choices?.[0]?.message ?? {};
         const delta = d.content ?? j.choices?.[0]?.text ?? '';
         const reasoning = typeof d.reasoning_content === 'string' ? d.reasoning_content : '';
-        return (delta || reasoning) ? { delta, reasoning } : null;
+        if (delta || reasoning) return { delta, reasoning };
+        return parseGeminiNativeDelta(j);
     } catch {
         return null;
     }
@@ -176,6 +220,7 @@ export async function streamJobEvents(
         frames: { head: 0, chunk: 0, end: 0, error: 0 },
         lastSeq: 0, error: null, tailLuker: null,
     };
+    const utf8Decoder = new TextDecoder();
     const decoder = new SseDeltaDecoder();
     let ws: WebSocketLike | undefined;
     let closedByUs = false;
@@ -215,7 +260,8 @@ export async function streamJobEvents(
             result.frames[f.type] = (result.frames[f.type] ?? 0) + 1;
             opts.onFrame?.(f);
             if (f.type === 'chunk') {
-                for (const p of decoder.push(decodeBase64Utf8(f.data))) emitDelta(p);
+                const text = utf8Decoder.decode(decodeBase64Bytes(f.data), { stream: true });
+                for (const p of decoder.push(text)) emitDelta(p);
             } else if (f.type === 'error') {
                 result.error = f;
                 opts.onError?.(f);
@@ -262,6 +308,7 @@ export async function streamJobEvents(
     closedByUs = true;
     opts.signal?.removeEventListener('abort', onAbort);
     try { ws!.close(1000); } catch { /* already gone */ }
+    for (const p of decoder.push(utf8Decoder.decode())) emitDelta(p);
     // SSE 尾残留(流尾不带 \n 的 data 行)
     for (const p of decoder.flush()) emitDelta(p);
     return result;

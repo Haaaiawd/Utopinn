@@ -138,7 +138,7 @@ export function normalizeProviderBaseUrl(source, input) {
     path = path.replace(/\/+$/, '');
 
     if (rule.legacyOpenAI) {
-        if (!/\/v\d+(?:\/|$)/.test(path)) path += '/v1';
+        if (!/\/v\d+(?:beta\d*)?(?:\/|$)/.test(path)) path += '/v1';
     } else if (!path) {
         path = rule.basePath || '';
     } else if (rule.shortBasePaths?.includes(path)) {
