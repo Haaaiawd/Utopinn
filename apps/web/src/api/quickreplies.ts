@@ -11,6 +11,7 @@
 // 写回一律整档(PUT 册文档 / PATCH settings quickReplyV2 键 / PATCH chats
 // /header/chat_metadata 顶键),未枚举字段原样透传 —— 生态扩展位不吃。
 import { apiFetch, apiGet, assertOk } from './client';
+import { getNamedDoc, listNamedDocs } from './namedDocs';
 import { getSettings, patchSettings } from './settings';
 import { getChat, patchChat } from './chats';
 
@@ -91,17 +92,15 @@ export function newQrSetDoc(name: string): QrSetDoc {
 /* 册文档 CRUD(named-docs 桶 'quick-replies';ETag 私有读需 ?account)      */
 /* ------------------------------------------------------------------ */
 
-const QR_BUCKET_URL = '/api/utopinn/named-docs/quick-replies';
-/* sendJsonResource 私有读闸:enableUserAccounts=false 时 handle 恒 default-user。 */
-const ACCOUNT_Q = '?account=default-user';
+const QR_BUCKET = 'quick-replies';
+const QR_BUCKET_URL = `/api/utopinn/named-docs/${QR_BUCKET}`;
 
 export async function listQrSets(): Promise<string[]> {
-    const d = await apiGet<{ names?: string[] }>(`${QR_BUCKET_URL}${ACCOUNT_Q}`);
-    return Array.isArray(d.names) ? d.names : [];
+    return listNamedDocs(QR_BUCKET);
 }
 
 export async function getQrSet(name: string): Promise<QrSetDoc> {
-    return apiGet<QrSetDoc>(`${QR_BUCKET_URL}/${encodeURIComponent(name)}${ACCOUNT_Q}`);
+    return getNamedDoc<QrSetDoc>(QR_BUCKET, name);
 }
 
 /** PUT 整档写回;服务端把 doc.name 归一到路由名。 */

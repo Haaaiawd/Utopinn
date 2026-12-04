@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useShell } from '../../kernel/context';
 import { useI18n } from '../../i18n';
 import { Icon } from '../Icon';
+import { MissingPresetNotice } from '../MissingPresetNotice';
 import { CardAppFrame } from '../../cardapp/CardAppFrame';
 import { MessageIframe } from '../../cardapp/MessageIframe';
 import { extractFrontendBlocks } from '../../cardapp/messageFrame';
@@ -167,8 +168,9 @@ export function PresetPanel() {
                     )}
                 </div>
             </div>
+            <div className="mb-4"><MissingPresetNotice /></div>
             {s.live ? (
-                s.presetDoc ? (
+                s.missingPresetName ? null : s.presetDoc ? (
                     <PresetDocEditor doc={s.presetDoc} onMutate={s.mutatePresetDoc} apiId={PRESET_API_ID} presetName={activeClean} />
                 ) : (
                     <PanelError error={`${activeClean || '—'} · doc 未拉到`} onRetry={() => void s.refreshConnection()} />

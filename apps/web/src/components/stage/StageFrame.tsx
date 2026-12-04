@@ -11,9 +11,9 @@ import type { ReactNode } from 'react';
 import { useShell } from '../../kernel/context';
 import { useI18n } from '../../i18n';
 import { Icon, type IconName } from '../Icon';
+import { MissingPresetNotice } from '../MissingPresetNotice';
 import { postGenerate, streamJob } from '../../api/generate';
 import { abortJob, getJob, listJobs } from '../../api/jobs';
-import { getPreset } from '../../api/presets';
 import { settleMvu, type MvuTarget } from '../../api/mvu';
 import {
     appendAssistantMessage, appendUserMessage, floorRawText, forkChat, getChat,
@@ -799,6 +799,7 @@ function PresetPop({ onClose }: { onClose: () => void }) {
                     </div>
                 </div>
                 <div className="space-y-3.5 overflow-y-auto p-4">
+                    <MissingPresetNotice />
                     <div className="grid grid-cols-2 gap-2">
                         <div className="relative min-w-0">
                             <button type="button" className="sh-select-trigger" title={t('panel.preset.model')} onClick={() => s.setOpenDropdown(s.openDropdown === 'model' ? null : 'model')}>
@@ -863,7 +864,7 @@ function PresetPop({ onClose }: { onClose: () => void }) {
                             )}
                         </div>
                     </div>
-                    <div className="inset-group">
+                    {!s.missingPresetName && <div className="inset-group">
                         {sliders.map((sl) => (
                             <div key={sl.k} className="inset-row flex-col items-stretch gap-1 py-2.5">
                                 <div className="flex w-full justify-between text-[11.5px]">
@@ -873,15 +874,15 @@ function PresetPop({ onClose }: { onClose: () => void }) {
                                 <input type="range" min={sl.min} max={sl.max} step={sl.step} value={pp[sl.k]} className="h-1.5 w-full" onChange={(e) => s.setPresetParam(sl.k, Number(e.target.value))} />
                             </div>
                         ))}
-                    </div>
-                    <div className="inset-group">
+                    </div>}
+                    {!s.missingPresetName && <div className="inset-group">
                         {pp.blocks.map((b) => (
                             <div key={b.id} className="inset-row py-2">
                                 <span className="truncate text-[12px] text-[color:var(--fg-primary)]">{b.name}</span>
                                 <button type="button" className="sh-switch" data-checked={b.enabled} onClick={() => s.togglePresetBlock(b.id)}><span className="sh-switch-thumb" /></button>
                             </div>
                         ))}
-                    </div>
+                    </div>}
                 </div>
             </div>
         </div>
@@ -1281,18 +1282,14 @@ export function StageFrame({ children }: { children: ReactNode }) {
         return () => { dead = true; };
     }, [s.live, groupId]);
 
-    /* ——— token 胶囊:ctxLen 换真(openai 预设 doc.openai_max_context) ——— */
+    /* ——— token 胶囊:ctxLen 换真(openai 预设 doc.openai_max_context) ———
+       共享 presetDoc 是唯一读路:这里不再另发 GET /presets/:name,否则
+       离线 mock 种子/悬针预设会绕过列表校验重复打 404。 */
     useEffect(() => {
         if (!s.live) return;
-        let dead = false;
-        getPreset(s.activePresetId.replace(/\.json$/i, ''), 'openai')
-            .then(({ doc }) => {
-                const v = Number((doc as Record<string, unknown>).openai_max_context);
-                if (!dead && Number.isFinite(v) && v > 0) setCtxLen(v);
-            })
-            .catch(() => { /* 预设不在服务端 → presetParams.ctxLen 兜底 */ });
-        return () => { dead = true; };
-    }, [s.live, s.activePresetId]);
+        const v = Number((s.presetDoc as Record<string, unknown> | null)?.openai_max_context);
+        if (Number.isFinite(v) && v > 0) setCtxLen(v);
+    }, [s.live, s.presetDoc]);
 
     /* ——— token 胶囊分子:最近 job trace 的组装 tokens ——— */
     const refreshTokens = useCallback(async (jobId?: string) => {
@@ -1421,6 +1418,10 @@ export function StageFrame({ children }: { children: ReactNode }) {
         const chat = s.chat;
         const gid = chat?.groupId;
         if (!chat || !gid || busy) return;
+        if (s.live && s.missingPresetName) {
+            s.hint(t('preset.missing.blocked'), true);
+            return;
+        }
         const imp = type === 'impersonate';
         /* 全动词客户端写回:persist_target none,PATCH 落楼带 gen-id ack。
            服务端 persist 只在 15s 兜底兜 tab 丢失时出现。 */
@@ -1617,6 +1618,10 @@ export function StageFrame({ children }: { children: ReactNode }) {
         if (!chat || busy) return;
         /* 群分支(TASK-062):服务端 groupId 编排路;单路原样。 */
         if (chat.groupId) return runGroupGenerate(type);
+        if (s.live && s.missingPresetName) {
+            s.hint(t('preset.missing.blocked'), true);
+            return;
+        }
         const imp = type === 'impersonate';
         const floorId = imp ? Number.NaN : --transientRef.current;
         const charName = s.cards.get(chat.charDir)?.name ?? chat.charDir;

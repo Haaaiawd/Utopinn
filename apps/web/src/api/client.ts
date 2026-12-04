@@ -5,20 +5,22 @@
 // every request to DEFAULT_USER — no login needed on localhost.
 
 export class ApiError extends Error {
-    constructor(
-        message: string,
-        public readonly status?: number,
-        // Machine-readable discriminator echoed from the response body
-        // (e.g. 'passwordless' on /api/users/login 403) — lets the UI switch
-        // on the failure class without string-matching localized text.
-        public readonly code?: string,
-        // Leftover fields of a structured error body (card-runtime extras like
-        // errors[]/warnings[]) — kept so callers can render detail the flat
-        // message would otherwise drop.
-        public readonly details?: Record<string, unknown>,
-    ) {
+    public readonly status?: number;
+    // Machine-readable discriminator echoed from the response body
+    // (e.g. 'passwordless' on /api/users/login 403) — lets the UI switch
+    // on the failure class without string-matching localized text.
+    public readonly code?: string;
+    // Leftover fields of a structured error body (card-runtime extras like
+    // errors[]/warnings[]) — kept so callers can render detail the flat
+    // message would otherwise drop.
+    public readonly details?: Record<string, unknown>;
+
+    constructor(message: string, status?: number, code?: string, details?: Record<string, unknown>) {
         super(message);
         this.name = 'ApiError';
+        this.status = status;
+        this.code = code;
+        this.details = details;
     }
 }
 

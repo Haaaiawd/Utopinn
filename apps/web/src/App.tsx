@@ -52,6 +52,7 @@ import {
     type FloatMinMap,
 } from './lib/mobileShell';
 import { readMobileFloatSpace } from './lib/useViewportInset';
+import { loadableActivePresetName, resolvePresetSelection } from './lib/presetSelection';
 import { shellFeature } from './features/shell';
 import { chatFeature } from './features/chat';
 import { studioFeature } from './features/studio';
@@ -294,6 +295,11 @@ function Shell() {
         { profileId: '', modelId: MOCK_MODELS[0]!.id });
     const [presets, setPresets] = useState<PresetItem[]>(MOCK_PRESETS);
     const [activePresetId, setActivePreset] = useState(MOCK_PRESETS[0]!.id);
+    /* 首次在线水合前,activePresetId 仍是离线 mock 种子 —— 它绝不能进
+       GET /presets/:name。hydrated 门禁 + missing 悬针态共同保证:
+       缺失预设只显示提示,不被静默改写、不进入读取/生成参数编辑路。 */
+    const [presetsHydrated, setPresetsHydrated] = useState(false);
+    const [missingPresetName, setMissingPresetName] = useState<string | null>(null);
     const [chatRevision, setChatRevision] = useState(0);
     const [chatMutationInFlight, setChatMutationInFlight] = useState(0);
     const [presetParams, setPresetParams] = useState<PresetParams>({
@@ -357,7 +363,12 @@ function Shell() {
        surface (rail editor, studio page, automation regex groups, param
        sliders) reads and writes the same optimistic doc; the store does
        debounced fresh-base saves so no surface can clobber another. */
-    const presetSnap = usePresetDoc('openai', live ? activePresetId.replace(/\.json$/i, '') : null);
+    const loadablePresetName = loadableActivePresetName(
+        activePresetId,
+        presets.map((p) => p.id),
+        presetsHydrated,
+    );
+    const presetSnap = usePresetDoc('openai', live ? loadablePresetName : null);
     const presetDoc = presetSnap.doc;
 
     /* Form factor → html[data-vp]:the CSS twin of ctx.isMobile — mob: utilities
@@ -663,8 +674,8 @@ function Shell() {
         if (prRes.status === 'fulfilled') {
             const names = prRes.value.items.map((x) => x.name);
             const cfgPresetRaw = str(st?.preset_settings_openai) || str(oai.preset_settings_openai);
-            const cfgPreset = cfgPresetRaw.replace(/\.json$/i, '');
-            const chosen = (cfgPreset && names.includes(cfgPreset) ? cfgPreset : names[0]) ?? '';
+            const selection = resolvePresetSelection(names, cfgPresetRaw);
+            const chosen = selection.activePresetId;
             const docs = await Promise.all(names.slice(0, 24).map(async (n) => {
                 try { return { name: n, doc: (await getPreset(n, 'openai')).doc }; }
                 catch { return { name: n, doc: null }; }
@@ -681,13 +692,15 @@ function Shell() {
             });
             setPresets(builtPresets);
             setActivePreset(chosen);
+            setMissingPresetName(selection.missingPresetName);
+            setPresetsHydrated(true);
             /* Seed the shared store — prime() rebases pending edits on top
                rather than clobbering them, so an in-flight type burst
                survives a connection refresh. */
             for (const { name, doc } of docs) {
                 if (doc) presetDocs.prime(presetKey('openai', name), doc);
             }
-            if (chosen && !docs.some((x) => x.name === chosen && x.doc)) {
+            if (!selection.missingPresetName && chosen && !docs.some((x) => x.name === chosen && x.doc)) {
                 await presetDocs.ensure(presetKey('openai', chosen)).catch(() => null);
             }
         }
@@ -744,31 +757,30 @@ function Shell() {
        is the single source, external writes landing between our saves are
        merged into the next base instead of silently overwritten. */
     const mutatePresetDoc = useCallback((fn: (doc: PresetDocument) => PresetDocument) => {
-        if (!live || !activePresetId) return;
-        presetDocs.mutate(presetKey('openai', activePresetId.replace(/\.json$/i, '')), fn);
-    }, [live, activePresetId]);
+        if (!live || !loadablePresetName) return;
+        presetDocs.mutate(presetKey('openai', loadablePresetName), fn);
+    }, [live, loadablePresetName]);
 
     /** Store snapshot → params projection + presets-row summary — applies
        no matter which surface wrote (rail/studio/automation/sliders). */
     useEffect(() => {
-        if (!live || !presetDoc || !activePresetId) return;
+        if (!live || !presetDoc || !loadablePresetName) return;
         setPresetParams(extractPresetParams(presetDoc));
-        const clean = activePresetId.replace(/\.json$/i, '');
-        setPresets((prev) => prev.map((p) => (p.id === clean ? {
+        setPresets((prev) => prev.map((p) => (p.id.replace(/\.json$/i, '') === loadablePresetName ? {
             ...p,
             temp: numOr(presetDoc.temperature, p.temp),
             topP: numOr(presetDoc.top_p, p.topP),
             ctxLen: numOr(presetDoc.openai_max_context, p.ctxLen),
             maxReply: numOr(presetDoc.openai_max_tokens, p.maxReply),
         } : p)));
-    }, [live, presetDoc, activePresetId]);
+    }, [live, presetDoc, loadablePresetName]);
 
     /** External writers (studio/other lanes) edited the active doc →
         re-pull through the store (pending edits rebase onto fresh). */
     const reloadPresetDoc = useCallback(() => {
-        if (!live || !activePresetId) return;
-        void presetDocs.reload(presetKey('openai', activePresetId.replace(/\.json$/i, '')));
-    }, [live, activePresetId]);
+        if (!live || !loadablePresetName) return;
+        void presetDocs.reload(presetKey('openai', loadablePresetName));
+    }, [live, loadablePresetName]);
 
     const notifyChatMutation = useCallback(() => setChatRevision((v) => v + 1), []);
     /* A script run that may mutate floors brackets itself with these —
@@ -796,6 +808,7 @@ function Shell() {
     const pickPreset = useCallback((id: string) => {
         const clean = id.replace(/\.json$/i, '');
         setActivePreset(live ? clean : id);
+        setMissingPresetName(null);
         if (!live) {
             const p = presets.find((x) => x.id === id);
             if (p) setPresetParams((prev) => ({ ...prev, temp: p.temp, topP: p.topP, ctxLen: p.ctxLen, maxReply: p.maxReply }));
@@ -1220,7 +1233,7 @@ function Shell() {
         selectedPlugin, setSelectedPlugin,
         connSource, connProfiles,
         models, modelsError, activeModel, setActiveModel,
-        presets, activePresetId, pickPreset,
+        presets, activePresetId, missingPresetName, pickPreset,
         presetDoc, mutatePresetDoc, reloadPresetDoc,
         chatRevision, notifyChatMutation,
         chatMutationInFlight, beginChatMutation, endChatMutation,
@@ -1248,7 +1261,7 @@ function Shell() {
         openDropdown, accountPopOpen, settingsOpen, settingsTab, cmdkOpen, mobileDrawer,
         sheetSnap, vpMode, isMobile, studioNav, pluginsNav, adminNav, selectedPlugin,
         connSource, connProfiles, models, modelsError, activeModel, setActiveModel,
-        presets, activePresetId, pickPreset, presetDoc, mutatePresetDoc, reloadPresetDoc, chatRevision, notifyChatMutation, chatMutationInFlight, beginChatMutation, endChatMutation, presetParams, setPresetParam, togglePresetBlock,
+        presets, activePresetId, missingPresetName, pickPreset, presetDoc, mutatePresetDoc, reloadPresetDoc, chatRevision, notifyChatMutation, chatMutationInFlight, beginChatMutation, endChatMutation, presetParams, setPresetParam, togglePresetBlock,
         globalLore, toggleGlobalLore, worldbook, refreshConnection,
         chatSettings, stageData, openSettings,
     ]);

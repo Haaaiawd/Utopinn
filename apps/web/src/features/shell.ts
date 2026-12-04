@@ -267,6 +267,10 @@ const zh: Record<string, string> = {
     // stage interactions —— 中列舞台楼层交互词条(swipe/中止/错误楼/楼操作条/
     // QR 条/斜杠增补/离线 banner/token 胶囊)。append-only 块,勿并入上文。
     'composer.presetModel': '预设与模型', 'composer.presetModelShort': '预设/模型',
+    'preset.missing.title': '预设不存在,请重新选择或导入',
+    'preset.missing.desc': '当前绑定仍指向这个预设;为保留旧引用,没有自动改写或回退。',
+    'preset.missing.choose': '选择其他预设', 'preset.missing.import': '导入预设',
+    'preset.missing.blocked': '当前预设不存在,已暂停生成;请重新选择或导入',
     'slash.menu.title': '斜杠指令',
     'slash.continue.desc': '沿当前剧情无缝续写下一段',
     'slash.regen.desc': '覆盖重刷最新一条 AI 回复',
@@ -769,6 +773,10 @@ const en: Record<string, string> = {
     // stage interactions —— 中列舞台楼层交互词条(swipe/中止/错误楼/楼操作条/
     // QR 条/斜杠增补/离线 banner/token 胶囊)。append-only 块,勿并入上文。
     'composer.presetModel': 'Preset & Model', 'composer.presetModelShort': 'Preset/Model',
+    'preset.missing.title': 'Preset not found — choose another or import it',
+    'preset.missing.desc': 'The saved binding still points at this preset; it was not rewritten or replaced automatically.',
+    'preset.missing.choose': 'Choose another preset', 'preset.missing.import': 'Import preset',
+    'preset.missing.blocked': 'The active preset is missing; generation is paused. Choose another preset or import it.',
     'slash.menu.title': 'Slash commands',
     'slash.continue.desc': 'Seamlessly continue the story from here',
     'slash.regen.desc': 'Regenerate the latest AI reply in place',
