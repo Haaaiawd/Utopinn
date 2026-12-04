@@ -27,7 +27,7 @@ import {
     type GroupDoc, type GroupGenerateResult, type GroupPatchBody,
 } from '../../api/groups';
 import { ApiError, apiGet, apiPost } from '../../api/client';
-import { cardData, charImageUrl, loadCharDoc, type CardDoc } from '../../api/characters';
+import { cardData, charImageUrl, embeddedBookEntriesCount, loadCharDoc, type CardDoc } from '../../api/characters';
 import { listScriptCommands, type ScriptCommandInfo } from '../../api/th';
 import { getSettings } from '../../api/settings';
 import { wbStudioFocus } from '../../api/worlds';
@@ -174,8 +174,7 @@ function ChatInfoPop({ chatBound, charDoc, onClose, slashOn, onToggleSlash }: {
     /* 卡侧两本:主绑 extensions.world + 内嵌 character_book 条目数。 */
     const data = cardData(charDoc);
     const cardBound = typeof data?.extensions?.world === 'string' && data.extensions.world ? data.extensions.world : null;
-    const book = data?.character_book as { entries?: unknown } | null | undefined;
-    const embEntries = book?.entries ? (Array.isArray(book.entries) ? book.entries.length : Object.keys(book.entries).length) : 0;
+    const embEntries = embeddedBookEntriesCount(charDoc);
     const presetName = s.activePresetId ? s.activePresetId.replace(/\.json$/i, '') : null;
     const goStudio = (nav: string, book?: string) => {
         if (book) wbStudioFocus.set = book;

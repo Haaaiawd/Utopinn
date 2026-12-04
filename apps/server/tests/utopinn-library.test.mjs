@@ -13,7 +13,17 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-import { parseChatJsonl, readCardFromPng, writeCardToPng } from '@utopinn/formats';
+import {
+    encodePngChunks,
+    encodeTextChunk,
+    parseChatJsonl,
+    parsePngChunks,
+    readCardFromPng,
+    u8ToBase64,
+    writeCardToPng,
+    zlibSync,
+} from '@utopinn/formats';
+import { detectImportPayload } from '../src/services/import-pipeline.js';
 import {
     getChatRepo,
     getNamedDocRepo,
@@ -246,6 +256,120 @@ test('GET /characters/:charDir — card doc; 404 on missing; 400 on unsafe', asy
     const unsafe = await api('/api/utopinn/characters/..%2F..%2Fetc');
     assert.equal(unsafe.status, 400);
     assert.ok(unsafe.body.error);
+});
+
+
+test('GET/PATCH ?view=summary — 省略重载荷但完整写回卡档', async () => {
+    const heavyCard = {
+        spec: 'chara_card_v2', spec_version: '2.0',
+        data: {
+            name: 'Heavy', description: 'before', first_mes: 'hi',
+            character_book: { name: 'b', extensions: {}, entries: [{ content: 'one' }, { content: 'two' }] },
+            extensions: {
+                world: 'GlobalBook',
+                card_app: { enabled: true, entry: 'index.html', files: { 'index.html': '<html>app</html>', 'app.js': 'console.log(1)' } },
+                tavern_helper: { scripts: [{ type: 'script', name: 'desk', content: 'window.x=1'.repeat(100) }] },
+                TavernHelper_scripts: [{ type: 'script', name: 'desk', content: 'window.x=1'.repeat(100) }],
+            },
+        },
+    };
+    fs.writeFileSync(path.join(dirs.characters, 'Heavy.png'), writeCardToPng(new Uint8Array(PNG_1PX), JSON.stringify(heavyCard)));
+
+    const full = await api('/api/utopinn/characters/Heavy');
+    assert.equal(full.status, 200);
+    assert.equal(full.body.data.extensions.card_app.files['index.html'], '<html>app</html>');
+    assert.equal(full.body.data.character_book.entries.length, 2);
+
+    const summary = await api('/api/utopinn/characters/Heavy?view=summary');
+    assert.equal(summary.status, 200);
+    assert.equal(summary.body.utopinn_summary.cardAppFiles, 2);
+    assert.equal(summary.body.utopinn_summary.characterBookEntries, 2);
+    assert.equal(summary.body.utopinn_summary.tavernHelperScripts, 2);
+    assert.equal(summary.body.data.extensions.card_app.files, undefined);
+    assert.equal(summary.body.data.character_book.entries, undefined);
+    assert.equal(summary.body.data.extensions.tavern_helper.scripts[0].content, undefined);
+    assert.equal(typeof summary.body.data.extensions.tavern_helper.scripts[0].contentBytes, 'number');
+    assert.equal(summary.body.data.extensions.world, 'GlobalBook');
+
+    const patched = await api('/api/utopinn/characters/Heavy?view=summary', {
+        method: 'PATCH', body: { description: 'after' },
+    });
+    assert.equal(patched.status, 200);
+    assert.equal(patched.body.data.description, 'after');
+    assert.equal(patched.body.utopinn_summary.cardAppFiles, 2);
+
+    const reread = JSON.parse(readCardFromPng(new Uint8Array(fs.readFileSync(path.join(dirs.characters, 'Heavy.png')))));
+    assert.equal(reread.data.description, 'after');
+    assert.equal(reread.data.extensions.card_app.files['app.js'], 'console.log(1)');
+    assert.equal(reread.data.character_book.entries.length, 2);
+    assert.ok(reread.data.extensions.tavern_helper.scripts[0].content.length > 100);
+});
+
+test('compressed ccv3 regression — edit/export/reimport reads the new description', async () => {
+    const te = new TextEncoder();
+    const before = JSON.stringify({
+        spec: 'chara_card_v2', spec_version: '2.0',
+        data: { name: 'Compressed', description: 'before', first_mes: 'hi', extensions: {} },
+    });
+    const ztxtPayload = (keyword, cardJson) => {
+        const keywordBytes = te.encode(keyword);
+        const zipped = zlibSync(te.encode(u8ToBase64(te.encode(cardJson))));
+        const data = new Uint8Array(keywordBytes.length + 2 + zipped.length);
+        data.set(keywordBytes, 0);
+        data[keywordBytes.length] = 0;
+        data[keywordBytes.length + 1] = 0;
+        data.set(zipped, keywordBytes.length + 2);
+        return { name: 'zTXt', data };
+    };
+    const baseChunks = parsePngChunks(writeCardToPng(new Uint8Array(PNG_1PX), before));
+    const seeded = encodePngChunks([
+        baseChunks[0],
+        ztxtPayload('ccv3', before),
+        encodeTextChunk('author', 'regression-fixture'),
+        ...baseChunks.slice(1),
+    ]);
+    assert.equal(JSON.parse(readCardFromPng(seeded)).data.description, 'before');
+    fs.writeFileSync(path.join(dirs.characters, 'Compressed.png'), seeded);
+
+    const patched = await api('/api/utopinn/characters/Compressed', {
+        method: 'PATCH', body: { description: 'after' },
+    });
+    assert.equal(patched.status, 200);
+
+    const exportedRes = await fetch(`${BASE}/api/utopinn/export/card/Compressed`);
+    assert.equal(exportedRes.status, 200);
+    const exported = new Uint8Array(await exportedRes.arrayBuffer());
+    const exportedChunks = parsePngChunks(exported);
+    const cardTextCarriers = exportedChunks.filter((chunk) => {
+        if (chunk.name !== 'tEXt' && chunk.name !== 'zTXt' && chunk.name !== 'iTXt') return false;
+        const keyword = new TextDecoder('latin1').decode(chunk.data.subarray(0, chunk.data.indexOf(0))).toLowerCase();
+        return keyword === 'chara' || keyword === 'ccv3';
+    });
+    assert.deepEqual(cardTextCarriers.map((chunk) => chunk.name), ['tEXt', 'tEXt']);
+    assert.ok(exportedChunks.some((chunk) => chunk.name === 'tEXt'
+        && new TextDecoder('latin1').decode(chunk.data.subarray(0, chunk.data.indexOf(0))) === 'author'));
+
+    const reimported = detectImportPayload({ fileName: 'Compressed.png', buffer: exported });
+    assert.equal(reimported.kind, 'char');
+    assert.equal(reimported.prepared.card.data.description, 'after');
+});
+
+test('GET ?view=summary — th-probe legacy scripts counted without leaking bodies', async () => {
+    const fixturePath = path.resolve(__dirname, '../../../tests/corpus/cards/th-probe.json');
+    const fixture = JSON.parse(fs.readFileSync(fixturePath, 'utf8'));
+    fs.writeFileSync(path.join(dirs.characters, 'TH-Probe.json'), JSON.stringify(fixture));
+
+    const summary = await api('/api/utopinn/characters/TH-Probe?view=summary');
+    assert.equal(summary.status, 200);
+    assert.equal(summary.body.utopinn_summary.tavernHelperScripts, 2);
+    const scripts = summary.body.data.extensions.th_scripts;
+    assert.equal(scripts.length, 2);
+    assert.equal(scripts[0].scriptBytes, Buffer.byteLength('/setvar key=th_fixture.plain string-entry-ok', 'utf8'));
+    assert.equal(scripts[1].name, 'init-bag');
+    assert.equal(scripts[1].scriptBytes, Buffer.byteLength('/setvar key=stat_data.背包.火把 3', 'utf8'));
+    assert.equal(scripts[0].script, undefined);
+    assert.equal(scripts[1].script, undefined);
+    assert.ok(!JSON.stringify(summary.body).includes('/setvar'));
 });
 
 // ---------- Chats ----------

@@ -67,6 +67,65 @@ test('zTXt 压缩块可读', () => {
     assert.equal(back.data.name, '测试卡');
 });
 
+test('写回清除 zTXt/iTXt 里的旧 chara/ccv3,保留无关 text', () => {
+    const oldJson = JSON.stringify({ ...card, data: { ...card.data, description: 'old compressed' } });
+    const ztxt = (keyword, text) => {
+        const kw = te.encode(keyword);
+        const zipped = zlibSync(te.encode(text));
+        const data = new Uint8Array(kw.length + 2 + zipped.length);
+        data.set(kw, 0);
+        data[kw.length] = 0;
+        data[kw.length + 1] = 0;
+        data.set(zipped, kw.length + 2);
+        return { name: 'zTXt', data };
+    };
+    const itxt = (keyword, text) => {
+        const kw = te.encode(keyword);
+        const body = te.encode(text);
+        const data = new Uint8Array(kw.length + 5 + body.length);
+        data.set(kw, 0);
+        data[kw.length] = 0;
+        data[kw.length + 1] = 0;
+        data[kw.length + 2] = 0;
+        data[kw.length + 3] = 0;
+        data[kw.length + 4] = 0;
+        data.set(body, kw.length + 5);
+        return { name: 'iTXt', data };
+    };
+    const oldB64 = u8ToBase64(te.encode(oldJson));
+    const seeded = fakePng([
+        ztxt('ccv3', oldB64),
+        itxt('chara', oldB64),
+        encodeTextChunk('author', 'someone'),
+    ]);
+    assert.equal(JSON.parse(readCardFromPng(seeded)).data.description, 'old compressed');
+
+    const nextJson = JSON.stringify({ ...card, data: { ...card.data, description: 'new plaintext' } });
+    const written = writeCardToPng(seeded, nextJson);
+    const chunks = parsePngChunks(written);
+    const cardCarrierTypes = chunks.filter(c => {
+        if (c.name !== 'tEXt' && c.name !== 'zTXt' && c.name !== 'iTXt') return false;
+        const kw = td.decode(c.data.subarray(0, c.data.indexOf(0))).toLowerCase();
+        return kw === 'chara' || kw === 'ccv3';
+    }).map(c => c.name);
+    assert.deepEqual(cardCarrierTypes, ['tEXt', 'tEXt']);
+    assert.ok(chunks.some(c => c.name === 'tEXt' && td.decode(c.data.subarray(0, c.data.indexOf(0))) === 'author'));
+    assert.equal(JSON.parse(readCardFromPng(written)).data.description, 'new plaintext');
+
+    const stripped = stripPngCardMetadata(seeded);
+    const strippedTextTypes = parsePngChunks(stripped).filter(c => c.name === 'tEXt' || c.name === 'zTXt' || c.name === 'iTXt');
+    assert.deepEqual(strippedTextTypes.map(c => td.decode(c.data.subarray(0, c.data.indexOf(0)))), ['author']);
+    assert.throws(() => readCardFromPng(stripped), /No PNG metadata/);
+});
+
+test('缺最后 4 字节 IEND CRC 的旧 PNG 仍可读', () => {
+    const png = writeCardToPng(fakePng(), JSON.stringify(card));
+    const truncated = png.slice(0, png.length - 4);
+    const chunks = parsePngChunks(truncated);
+    assert.equal(chunks.at(-1).name, 'IEND');
+    assert.equal(JSON.parse(readCardFromPng(truncated)).data.name, '测试卡');
+});
+
 test('strip 剥掉 chara/ccv3 保留其它 tEXt', () => {
     const withExtra = fakePng([encodeTextChunk('author', 'someone')]);
     const png = writeCardToPng(withExtra, JSON.stringify(card));

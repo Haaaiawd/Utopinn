@@ -284,13 +284,26 @@ export async function writeCharacterData(inputFile, data, outputFile, request, c
             }
         }
 
-        const inputImage = await getInputImage();
         if (normalize) {
             data = normalizeCharacterCardForStorage(data, request.user.directories);
         }
 
-        // Get the chunks
-        const outputImage = write(inputImage, data);
+        // Fast path for existing PNG cards: replace only chara/ccv3 chunks and
+        // keep the original pixel data and unrelated chunks byte-for-byte.
+        // Jimp remains the fallback for cropped/non-PNG/corrupt inputs.
+        let outputImage = null;
+        if (!Buffer.isBuffer(inputFile) && crop === undefined) {
+            try {
+                const rawInput = await fs.promises.readFile(inputFile);
+                outputImage = write(rawInput, data);
+            } catch {
+                outputImage = null;
+            }
+        }
+        if (!outputImage) {
+            const inputImage = await getInputImage();
+            outputImage = write(inputImage, data);
+        }
         if (requireExistingOutput && !fs.existsSync(outputImagePath)) {
             throw new Error(`Target character image is missing: ${outputImagePath}`);
         }
@@ -309,14 +322,11 @@ export async function writeCharacterData(inputFile, data, outputFile, request, c
         const outputCacheKey = getCacheKey(outputImagePath);
         if (outputCacheKey) {
             !isAndroid && memoryCache.set(outputCacheKey, preferredData);
-            if (useDiskCache) {
-                try {
-                    const cache = await diskCache.instance();
-                    await cache.setItem(outputCacheKey, preferredData);
-                } catch (error) {
-                    console.warn('Error while writing output character payload to disk cache:', error);
-                }
-            }
+            // Do not eagerly rewrite multi-MB disk-cache payloads after a save.
+            // With chunk-level PNG reads the cache no longer pays for itself,
+            // and the background serialization blocks the very UI interactions
+            // that follow a save. The mtime-addressed key simply misses once and
+            // reparses the durable PNG (correct source bytes).
         }
         return true;
     } catch (err) {
@@ -807,6 +817,30 @@ const legacyCharacterStorageRootFields = Object.freeze([
     'extensions',
 ]);
 
+
+/**
+ * True when toStoredV2Character is guaranteed to be a no-op for an already
+ * stored V2/V3 object. This mirrors that function's mutations exactly: it only
+ * normalizes legacy root shim fields that are present, ensures data/extensions
+ * containers exist, repairs character_book containers, merges a root
+ * extensions object, and removes json_data/root legacy keys. Large ecosystem
+ * cards overwhelmingly arrive here in canonical storage shape; re-stringifying
+ * their multi-MB extensions on every field save is pure cost.
+ */
+function isAlreadyStoredV2Shape(character) {
+    if (!character || typeof character !== 'object' || Array.isArray(character)) return false;
+    if (character.spec === undefined || character.json_data !== undefined) return false;
+    if (!_.isPlainObject(character.data) || !_.isPlainObject(character.data.extensions)) return false;
+    if (_.isPlainObject(character.data.character_book)) {
+        if (!Array.isArray(character.data.character_book.entries)) return false;
+        if (!_.isPlainObject(character.data.character_book.extensions)) return false;
+    }
+    for (const field of legacyCharacterStorageRootFields) {
+        if (Object.prototype.hasOwnProperty.call(character, field)) return false;
+    }
+    return true;
+}
+
 function normalizeCharacterCardForStorage(data, directories) {
     if (typeof data !== 'string' || data.length === 0) {
         return data;
@@ -820,6 +854,9 @@ function normalizeCharacterCardForStorage(data, directories) {
     const character = parsed.spec === undefined
         ? convertToV2(parsed, directories)
         : parsed;
+    if (parsed.spec !== undefined && isAlreadyStoredV2Shape(character)) {
+        return data;
+    }
 
     return JSON.stringify(toStoredV2Character(character));
 }

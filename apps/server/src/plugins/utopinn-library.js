@@ -629,6 +629,116 @@ const NESTED_MERGE_SLOTS = Object.freeze({
     power_user: ['ui_ambience'],
 });
 
+
+/**
+ * 大卡按需读投影:角色页/编辑器只需要身份、问候、绑定书与资产计数,
+ * 不需要把 CardApp 内联文件(常为数 MB base64)或整本内嵌世界书条目
+ * 随每次打开/保存传输。仅在 ?view=summary 显式请求时启用;默认 GET/PATCH
+ * 仍返回完整卡文档,兼容既有 API 消费者。
+ * 投影保持 CCv2/v3 外壳与常规字段原位,省略的重载荷计数放入
+ * `utopinn_summary`,客户端不得把它当可写回整档。
+ */
+function summarizeCharacterCard(card) {
+    if (!card || typeof card !== 'object' || Array.isArray(card)) return card;
+    const countOf = (value) => Array.isArray(value) ? value.length
+        : value && typeof value === 'object' ? Object.keys(value).length : 0;
+    const counts = { cardAppFiles: 0, characterBookEntries: 0, tavernHelperScripts: 0 };
+    const summarizeData = (data) => {
+        if (!data || typeof data !== 'object' || Array.isArray(data)) return data;
+        const next = { ...data };
+        const extensions = next.extensions;
+        if (extensions && typeof extensions === 'object' && !Array.isArray(extensions)) {
+            const nextExtensions = { ...extensions };
+            const cardApp = nextExtensions.card_app;
+            if (cardApp && typeof cardApp === 'object' && !Array.isArray(cardApp)) {
+                counts.cardAppFiles += countOf(cardApp.files);
+                const nextCardApp = { ...cardApp };
+                delete nextCardApp.files;
+                nextExtensions.card_app = nextCardApp;
+            }
+            const summarizeScriptEntry = (entry) => {
+                if (typeof entry === 'string') {
+                    return {
+                        projected: { scriptBytes: Buffer.byteLength(entry, 'utf8') },
+                        isScript: entry.length > 0,
+                    };
+                }
+                if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+                    return { projected: entry, isScript: false };
+                }
+                const { script, content, ...rest } = entry;
+                const projected = { ...rest };
+                let isScript = false;
+                if (typeof script === 'string') {
+                    projected.scriptBytes = Buffer.byteLength(script, 'utf8');
+                    isScript = script.length > 0;
+                }
+                if (typeof content === 'string') {
+                    projected.contentBytes = Buffer.byteLength(content, 'utf8');
+                    isScript = isScript || content.length > 0;
+                }
+                return { projected, isScript };
+            };
+            const summarizeScriptCollection = (value) => {
+                if (value == null) return { value, count: 0 };
+                const wasArray = Array.isArray(value);
+                const entries = wasArray ? value : [value];
+                let count = 0;
+                const projectedEntries = entries.map((entry) => {
+                    const { projected, isScript } = summarizeScriptEntry(entry);
+                    if (isScript) count += 1;
+                    return projected;
+                });
+                return { value: wasArray ? projectedEntries : projectedEntries[0], count };
+            };
+            for (const key of ['TavernHelper_scripts', 'th_scripts']) {
+                if (!Object.prototype.hasOwnProperty.call(nextExtensions, key)) continue;
+                const summarized = summarizeScriptCollection(nextExtensions[key]);
+                counts.tavernHelperScripts += summarized.count;
+                nextExtensions[key] = summarized.value;
+            }
+            const tavernHelper = nextExtensions.tavern_helper;
+            if (tavernHelper && typeof tavernHelper === 'object' && !Array.isArray(tavernHelper)
+                && Object.prototype.hasOwnProperty.call(tavernHelper, 'scripts')) {
+                const summarized = summarizeScriptCollection(tavernHelper.scripts);
+                counts.tavernHelperScripts += summarized.count;
+                nextExtensions.tavern_helper = { ...tavernHelper, scripts: summarized.value };
+            }
+            next.extensions = nextExtensions;
+        }
+        const book = next.character_book;
+        if (book && typeof book === 'object' && !Array.isArray(book)) {
+            counts.characterBookEntries += countOf(book.entries);
+            const nextBook = { ...book };
+            delete nextBook.entries;
+            next.character_book = nextBook;
+        }
+        return next;
+    };
+    const out = { ...card };
+    if (out.data && typeof out.data === 'object' && !Array.isArray(out.data)) {
+        out.data = summarizeData(out.data);
+    } else {
+        const projected = summarizeData(out);
+        Object.assign(out, projected);
+    }
+    out.utopinn_summary = {
+        ...counts,
+        omitted: [
+            ...(counts.cardAppFiles ? ['extensions.card_app.files'] : []),
+            ...(counts.characterBookEntries ? ['character_book.entries'] : []),
+            ...(counts.tavernHelperScripts ? [
+                'extensions.tavern_helper.scripts[].script/content',
+                'extensions.TavernHelper_scripts[].script/content',
+                'extensions.th_scripts[].script/content',
+            ] : []),
+        ],
+    };
+    return out;
+}
+
+const wantsCharacterSummary = (request) => request.query?.view === 'summary';
+
 // ---------------------------------------------------------------------------
 // 路由注册
 // ---------------------------------------------------------------------------
@@ -791,7 +901,8 @@ export function apply(ctx) {
             if (!card) {
                 return response.status(404).send({ error: `Character not found: ${charDir}` });
             }
-            return response.send(shared ? { ...card, shared: true } : card);
+            const body = wantsCharacterSummary(request) ? summarizeCharacterCard(card) : card;
+            return response.send(shared ? { ...body, shared: true } : body);
         } catch (error) {
             return sendError(response, error, 'utopinn/characters get');
         }
@@ -809,22 +920,18 @@ export function apply(ctx) {
             const repo = getChatRepo();
             const entries = await repo.listForCharacter(handle, charDir, { orderBy: 'name' });
 
-            const items = [];
-            for (const entry of entries) {
-                const info = await repo.getInfo(handle, charDir, entry.key.name);
-                if (!info) continue;
-                items.push({
-                    name: info.name,
-                    fileName: `${info.name}.jsonl`,
-                    messageCount: info.messageCount,
-                    byteSize: info.byteSize,
-                    lastMessage: info.lastMessage,
-                    chatMetadata: info.chatMetadata,
-                    updatedAt: info.updatedAt,
-                    createdAt: info.createdAt,
-                    integrity: info.integrity,
-                });
-            }
+            const infos = await Promise.all(entries.map((entry) => repo.getInfo(handle, charDir, entry.key.name)));
+            const items = infos.filter(Boolean).map((info) => ({
+                name: info.name,
+                fileName: `${info.name}.jsonl`,
+                messageCount: info.messageCount,
+                byteSize: info.byteSize,
+                lastMessage: info.lastMessage,
+                chatMetadata: info.chatMetadata,
+                updatedAt: info.updatedAt,
+                createdAt: info.createdAt,
+                integrity: info.integrity,
+            }));
             return response.send({ items, total: items.length });
         } catch (error) {
             return sendError(response, error, 'utopinn/chats list');
@@ -1599,7 +1706,8 @@ export function apply(ctx) {
             }
 
             const written = await loadCharacterDoc(request.user.directories, effectiveCharDir);
-            const body = written ?? next;
+            const fullBody = written ?? next;
+            const body = wantsCharacterSummary(request) ? summarizeCharacterCard(fullBody) : fullBody;
             if (materialized) {
                 // 物化 PATCH:告诉调用方写到的实际干名 —— 共享卡仍挂原 stem,
                 // 之后的编辑/会话都应改指私有新档。

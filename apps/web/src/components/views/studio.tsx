@@ -17,7 +17,7 @@ import { useShell } from '../../kernel/context';
 import { useI18n } from '../../i18n';
 import { Icon, type IconName } from '../Icon';
 import { PanelEmpty, PanelError, chatKey, thCallTarget, useRemote } from '../panels/panelShared';
-import { cardData, loadCharDoc, charImageUrl, type CardItem } from '../../api/characters';
+import { cardData, embeddedBookEntriesCount, loadCharDoc, charImageUrl, type CardItem } from '../../api/characters';
 import { listWorlds, getWorld, saveWorld, deleteWorld, wbStudioFocus, type WorldDoc, type WorldListItem, type WorldEntry } from '../../api/worlds';
 import { thCall } from '../../api/th';
 import {
@@ -180,10 +180,7 @@ function useWorldBindings(cards: CardItem[]) {
                 if (typeof world === 'string' && world) {
                     const label = c.name || c.charDir;
                     push(bound, world, label);
-                    const book = data.character_book as { entries?: unknown } | null | undefined;
-                    const entries = book?.entries;
-                    const n = Array.isArray(entries) ? entries.length : (entries && typeof entries === 'object' ? Object.keys(entries).length : 0);
-                    if (n > 0) push(embedded, world, label);
+                    if (embeddedBookEntriesCount(doc) > 0) push(embedded, world, label);
                 }
             } catch { /* 读不出的卡不进反查 */ }
         }));

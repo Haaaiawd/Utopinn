@@ -15,7 +15,7 @@ import { CenterStage } from '../stage/CenterStage';
 import { charImgFallback } from '../stage/StageFrame';
 import { useRemote, PanelEmpty, type Remote } from '../panels/panelShared';
 import { accountErrorText, changeUserName } from '../../api/account';
-import { cardData, charImageUrl, getCharacter, patchCharacter } from '../../api/characters';
+import { cardData, charImageUrl, embeddedBookEntriesCount, loadCharDoc, patchCharacter } from '../../api/characters';
 import {
     listProfiles, putProfile, deleteProfile, testConnectionTarget, listModelsFor,
     type ConnectionProbeTarget, type ConnectionProfile, type ConnectionProfileFormat,
@@ -594,14 +594,12 @@ function CharEditorModal({ mobile }: { mobile?: boolean }) {
     const s = useShell();
     const ov = useOverlay();
     const dir = ov.charEditor;
-    const docR = useRemote(dir ? `char:${dir}` : null, () => (dir ? getCharacter(dir) : Promise.reject(new Error('no dir'))));
+    const docR = useRemote(dir ? `char:${dir}` : null, () => (dir ? loadCharDoc(dir) : Promise.reject(new Error('no dir'))));
     const worldsR = useRemote(dir ? 'char-edit:worlds' : null, listWorlds);
     const data = docR.data ? cardData(docR.data) : null;
     const ext = data?.extensions ?? {};
     const boundWorld = typeof ext.world === 'string' && ext.world ? ext.world : '';
-    const book = data?.character_book as { entries?: unknown } | undefined;
-    const bookEntries = Array.isArray(book?.entries) ? book.entries.length
-        : book?.entries && typeof book.entries === 'object' ? Object.keys(book.entries).length : 0;
+    const bookEntries = embeddedBookEntriesCount(docR.data);
 
     const [nameDraft, setNameDraft] = useState('');
     const [descDraft, setDescDraft] = useState('');
@@ -646,7 +644,7 @@ function CharEditorModal({ mobile }: { mobile?: boolean }) {
                     s.openChar(doc.charDir);
                     return;
                 }
-                await Promise.all([docR.reload(), s.refreshCards(), s.refreshConnection()]);
+                await Promise.all([docR.reload(), s.refreshCards()]);
             })
             .then(() => s.hint(t('ov.char.saved')))
             .catch((e) => s.hint(`${t('ov.char.saveFailed')}: ${e instanceof Error ? e.message : String(e)}`, true))

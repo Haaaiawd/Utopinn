@@ -56,7 +56,7 @@ export function cardData(doc: CardDoc | null | undefined): NonNullable<CardDoc['
 
 /** 卡图静态路由(与 LibraryView 既有拼法一致)。 */
 export function charImageUrl(fileName: string): string {
-    return `/characters/${encodeURIComponent(fileName)}`;
+    return `/characters/${encodeURIComponent(fileName)}?display=1`;
 }
 
 export async function listCharacters(): Promise<{ items: CardItem[]; total: number }> {
@@ -68,6 +68,22 @@ export async function getCharacter(charDir: string): Promise<CardDoc> {
     return apiGet(`/api/utopinn/characters/${encodeURIComponent(charDir)}`);
 }
 
+/** 单卡按需投影:保留编辑/角色页字段与绑定元数据,省略 CardApp 内联文件
+ *  与内嵌书条目本体(计数在 utopinn_summary)。不可写回,不是完整卡档。 */
+export async function getCharacterSummary(charDir: string): Promise<CardDoc> {
+    return apiGet(`/api/utopinn/characters/${encodeURIComponent(charDir)}?view=summary`);
+}
+
+/** summary/full 双形通用的内嵌书条目计数;summary 缺 entries 时读服务端计数。 */
+export function embeddedBookEntriesCount(doc: CardDoc | null | undefined): number {
+    const summary = doc?.utopinn_summary as { characterBookEntries?: unknown } | undefined;
+    if (typeof summary?.characterBookEntries === 'number') return summary.characterBookEntries;
+    const book = cardData(doc).character_book as { entries?: unknown } | null | undefined;
+    const entries = book?.entries;
+    return Array.isArray(entries) ? entries.length
+        : entries && typeof entries === 'object' ? Object.keys(entries).length : 0;
+}
+
 /* 卡文档 promise 级缓存 —— 舞台头资产 chip / 角色页 / studio 绑定反查
    共享同一真值源,避免每次进会话/翻页都重拉同一卡。
    失效面:patchCharacter 写回后立刻作废该卡条目;失败 promise 自动逐出
@@ -77,7 +93,7 @@ const cardDocCache = new Map<string, Promise<CardDoc>>();
 export function loadCharDoc(charDir: string): Promise<CardDoc> {
     let p = cardDocCache.get(charDir);
     if (!p) {
-        p = getCharacter(charDir);
+        p = getCharacterSummary(charDir);
         cardDocCache.set(charDir, p);
         p.catch(() => cardDocCache.delete(charDir));
     }
@@ -93,7 +109,7 @@ export function invalidateCharDocs(charDir?: string): void {
 /** PATCH /api/utopinn/characters/:charDir —— 字段级 Merge Patch(写回 PNG/JSON 原卡)。
  *  共享卡会先被服务端物化:响应带 __materialized/charDir(可能不同干名)。 */
 export async function patchCharacter(charDir: string, patch: CharacterPatchRequest): Promise<CardDoc> {
-    const res = await apiFetch(`/api/utopinn/characters/${encodeURIComponent(charDir)}`, {
+    const res = await apiFetch(`/api/utopinn/characters/${encodeURIComponent(charDir)}?view=summary`, {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(patch),
@@ -101,6 +117,9 @@ export async function patchCharacter(charDir: string, patch: CharacterPatchReque
     await assertOk(res);
     invalidateCharDocs(charDir);
     const doc = (await res.json()) as CardDoc;
+    if (!doc.__materialized) {
+        cardDocCache.set(charDir, Promise.resolve(doc));
+    }
     if (doc.__materialized && typeof doc.charDir === 'string') {
         invalidateCharDocs(doc.charDir);
     }

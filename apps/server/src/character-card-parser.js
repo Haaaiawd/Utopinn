@@ -2,8 +2,54 @@ import fs from 'node:fs';
 import { Buffer } from 'node:buffer';
 
 import encode from './png/encode.js';
-import extract from 'png-chunks-extract';
-import PNGtext from 'png-chunk-text';
+import { crc32 as zlibCrc32 } from 'node:zlib';
+
+
+/**
+ * Extract PNG chunks without copying multi-megabyte payloads byte-by-byte.
+ * Keeps png-chunks-extract semantics (signature, IHDR-first, CRC validation,
+ * IEND required) while retaining payloads as views into the source buffer.
+ * @param {Buffer|Uint8Array} image PNG bytes
+ * @returns {Array<{name:string,data:Uint8Array}>}
+ */
+function extract(image) {
+    const data = image instanceof Uint8Array ? image : new Uint8Array(image);
+    const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    for (let i = 0; i < signature.length; i++) {
+        if (data[i] !== signature[i]) throw new Error('Invalid .png file header');
+    }
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const chunks = [];
+    let ended = false;
+    let idx = 8;
+    while (idx + 8 <= data.length) {
+        const length = view.getUint32(idx);
+        const typeOffset = idx + 4;
+        const payloadOffset = idx + 8;
+        const name = String.fromCharCode(data[typeOffset], data[typeOffset + 1], data[typeOffset + 2], data[typeOffset + 3]);
+        if (!chunks.length && name !== 'IHDR') throw new Error('IHDR header missing');
+        if (name === 'IEND') {
+            ended = true;
+            chunks.push({ name, data: data.subarray(payloadOffset, payloadOffset) });
+            break;
+        }
+        const crcOffset = payloadOffset + length;
+        if (crcOffset + 4 > data.length) {
+            throw new Error('.png file ended prematurely: chunk data or CRC missing');
+        }
+        const payload = data.subarray(payloadOffset, crcOffset);
+        const nameBytes = Uint8Array.of(data[typeOffset], data[typeOffset + 1], data[typeOffset + 2], data[typeOffset + 3]);
+        const crcExpect = zlibCrc32(payload, zlibCrc32(nameBytes)) | 0;
+        const crcActual = view.getInt32(crcOffset);
+        if (crcExpect !== crcActual) {
+            throw new Error(`CRC values for ${name} header do not match, PNG file is likely corrupted`);
+        }
+        chunks.push({ name, data: payload });
+        idx = crcOffset + 4;
+    }
+    if (!ended) throw new Error('.png file ended prematurely: no IEND header was found');
+    return chunks;
+}
 
 /**
  * Keyword of a tEXt chunk payload without materializing its text.
@@ -20,6 +66,14 @@ function readTextChunkKeyword(payload) {
         return '';
     }
     return Buffer.from(payload.buffer, payload.byteOffset, separator).toString('latin1');
+}
+
+function isCardMetadataChunk(chunk) {
+    if (chunk.name !== 'tEXt' && chunk.name !== 'zTXt' && chunk.name !== 'iTXt') {
+        return false;
+    }
+    const keyword = readTextChunkKeyword(chunk.data).toLowerCase();
+    return keyword === 'chara' || keyword === 'ccv3';
 }
 
 /**
@@ -49,6 +103,14 @@ function decodeTextChunk(payload) {
     return { keyword, text };
 }
 
+
+/** Fixed ASCII keyword + base64 payload encoder; base64 is already guaranteed Latin-1-safe. */
+function encodeCardTextChunk(keyword, base64Payload) {
+    const head = Buffer.from(`${keyword}\0`, 'latin1');
+    const payload = Buffer.from(base64Payload, 'latin1');
+    return { name: 'tEXt', data: Buffer.concat([head, payload]) };
+}
+
 /**
  * Writes Character metadata to a PNG image buffer.
  * Writes only 'chara', 'ccv3' is not supported and removed not to create a mismatch.
@@ -57,30 +119,25 @@ function decodeTextChunk(payload) {
  * @returns {Buffer} PNG image buffer with metadata
  */
 export const write = (image, data) => {
-    const chunks = extract(image);
-    const tEXtChunks = chunks.filter(chunk => chunk.name === 'tEXt');
-
-    // Remove existing tEXt chunks
-    for (const tEXtChunk of tEXtChunks) {
-        const keyword = readTextChunkKeyword(tEXtChunk.data).toLowerCase();
-        if (keyword === 'chara' || keyword === 'ccv3') {
-            chunks.splice(chunks.indexOf(tEXtChunk), 1);
-        }
-    }
+    const chunks = extract(image).filter(chunk => !isCardMetadataChunk(chunk));
 
     // Add new v2 chunk before the IEND chunk
     const base64EncodedData = Buffer.from(data, 'utf8').toString('base64');
-    chunks.splice(-1, 0, PNGtext.encode('chara', base64EncodedData));
+    chunks.splice(-1, 0, encodeCardTextChunk('chara', base64EncodedData));
 
     // Try adding v3 chunk before the IEND chunk
     try {
         //change v2 format to v3
         const v3Data = JSON.parse(data);
-        v3Data.spec = 'chara_card_v3';
-        v3Data.spec_version = '3.0';
+        let v3Json = data;
+        if (v3Data.spec !== 'chara_card_v3' || v3Data.spec_version !== '3.0') {
+            v3Data.spec = 'chara_card_v3';
+            v3Data.spec_version = '3.0';
+            v3Json = JSON.stringify(v3Data);
+        }
 
-        const base64EncodedData = Buffer.from(JSON.stringify(v3Data), 'utf8').toString('base64');
-        chunks.splice(-1, 0, PNGtext.encode('ccv3', base64EncodedData));
+        const base64EncodedData = Buffer.from(v3Json, 'utf8').toString('base64');
+        chunks.splice(-1, 0, encodeCardTextChunk('ccv3', base64EncodedData));
     } catch (error) {
         // Ignore errors when adding v3 chunk
     }
@@ -123,13 +180,7 @@ export const read = (image) => {
  * @returns {Buffer} PNG buffer without chara/ccv3 metadata
  */
 export const stripCharacterMetadata = (image) => {
-    const chunks = extract(image).filter((chunk) => {
-        if (chunk.name !== 'tEXt') {
-            return true;
-        }
-        const keyword = readTextChunkKeyword(chunk.data).toLowerCase();
-        return keyword !== 'chara' && keyword !== 'ccv3';
-    });
+    const chunks = extract(image).filter((chunk) => !isCardMetadataChunk(chunk));
     return Buffer.from(encode(chunks));
 };
 
