@@ -175,6 +175,10 @@ export interface GenerationJobSummary {
     chatKey: string | null;
     textPreview: string;
     error: string | null;
+    /** 上游 HTTP 状态(未触达/非上游失败为 null);additive。 */
+    upstreamStatus?: number | null;
+    /** 上游失败分类(rate_limit/auth/invalid_request/not_found/server_error/network/aborted/unknown);additive。 */
+    errorClass?: string | null;
     persisted: boolean;
     eventCount: number;
     hasTrace: boolean;
@@ -191,6 +195,10 @@ export interface GenerationJobDetail {
     chatKey: string | null;
     text: string;
     error: string | null;
+    upstreamStatus?: number | null;
+    errorClass?: string | null;
+    /** 有界/脱敏后的上游错误正文诊断片段;非上游失败或老 job 为 null。 */
+    bodySnippet?: string | null;
     persisted: boolean;
     lastSeq: number;
     eventCount: number;
@@ -272,6 +280,12 @@ export interface WsJobErrorFrame {
     seq: number;
     code: string;
     message: string;
+    /** 上游 HTTP 状态;网络/abort/本地错误为 null。additive。 */
+    upstreamStatus?: number | null;
+    /** 机读失败分类;老服务端/旧回放帧可缺省。 */
+    errorClass?: string;
+    /** 有界/脱敏后的上游错误正文诊断片段。 */
+    bodySnippet?: string;
 }
 /** 心跳(server→client,~间隔由 WS_SERVER_PING_INTERVAL_MS 定)。 */
 export interface WsPingFrame {
@@ -303,6 +317,8 @@ export interface SseStatusPayload {
     text: string;
     last_seq: number;
     error: string;
+    upstreamStatus?: number | null;
+    errorClass?: string;
     finished_at: number | null;
 }
 

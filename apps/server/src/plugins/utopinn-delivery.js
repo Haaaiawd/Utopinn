@@ -51,7 +51,7 @@ function sendJson(ws, obj) {
     }
 }
 
-function eventToFrame(requestId, entry) {
+export function eventToFrame(requestId, entry) {
     const data = entry?.data;
     if (!data || typeof data !== 'object') {
         // Should not happen after commit 24a299d0e restored envelope shape.
@@ -79,7 +79,17 @@ function eventToFrame(requestId, entry) {
         return { type: 'end', request_id: requestId, seq: entry.seq };
     }
     if (data.kind === 'error') {
-        return { type: 'error', request_id: requestId, seq: entry.seq, code: data.data?.code || 'internal', message: data.data?.message || '' };
+        const payload = data.data || {};
+        return {
+            type: 'error',
+            request_id: requestId,
+            seq: entry.seq,
+            code: payload.code || 'internal',
+            message: payload.message || '',
+            upstreamStatus: payload.upstreamStatus ?? null,
+            errorClass: payload.errorClass || 'unknown',
+            ...(payload.bodySnippet ? { bodySnippet: payload.bodySnippet } : {}),
+        };
     }
     console.warn('[ws-delivery] eventToFrame unknown kind for', requestId, data.kind);
     return null;

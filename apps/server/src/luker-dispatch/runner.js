@@ -15,6 +15,7 @@ import {
     findEntry,
 } from '../request-inspector.js';
 import { createDispatchContext } from './context.js';
+import { normalizeDispatchError } from './upstream-errors.js';
 
 export async function runLukerDispatch(request, response, { endpoint, select }) {
     // Prefer the client-supplied job_id (from body.luker_generation.job_id)
@@ -207,10 +208,14 @@ export async function runLukerDispatch(request, response, { endpoint, select }) 
                 inspectionEvents.push(payload);
             }
         }
+        let emittedError = null;
         const ctx = createDispatchContext({
             request, task: job, abortController,
             onCloseHandlers,
             onEmit: (event) => {
+                if (event?.kind === 'error' && !emittedError) {
+                    emittedError = event.data && typeof event.data === 'object' ? event.data : null;
+                }
                 // Store every envelope (head / chunk / end / error) in
                 // `job.events` so `ws-delivery.js:eventToFrame` can turn
                 // each entry into the exact wire frame the browser's WS
@@ -287,9 +292,11 @@ export async function runLukerDispatch(request, response, { endpoint, select }) 
             // `forwardStreamingWithGenerationJob`; the refactor initially
             // called it AFTER emitting the trailer, guaranteeing every
             // trailer reported `persisted: false` and `status: 'running'`.
-            try {
-                await completeGenerationJobFromText(request, job, job.text || '', request.body?.model || '');
-            } catch { /* generation-job best-effort; never crash background */ }
+            if (!emittedError) {
+                try {
+                    await completeGenerationJobFromText(request, job, job.text || '', request.body?.model || '');
+                } catch { /* generation-job best-effort; never crash background */ }
+            }
             // Emit the legacy trailer SSE frame carrying luker.generation_id
             // + persisted + status. Frontend openai.js:4316 reads this frame
             // to learn the job id and persist flag. Legacy
@@ -302,7 +309,7 @@ export async function runLukerDispatch(request, response, { endpoint, select }) 
             // terminal-lock: dispatches emit `end` at their own tail, and
             // without the bypass every trailer would be silently dropped.
             const isStream = Boolean(request.body?.stream || request.body?.streaming);
-            if (isStream) {
+            if (!emittedError && isStream) {
                 try {
                     const trailer = JSON.stringify({
                         luker: {
@@ -315,7 +322,18 @@ export async function runLukerDispatch(request, response, { endpoint, select }) 
                 } catch { /* best-effort */ }
             }
             // 若 dispatch 没显式 emit end,兜底 (already terminal → no-op).
-            ctx.emit.end();
+            if (!emittedError) {
+                ctx.emit.end();
+            }
+            if (emittedError) {
+                try { failGenerationJob(job, emittedError.message || 'Upstream request failed', emittedError); } catch (e) { console.warn('[Runner] failGenerationJob threw:', e); }
+                try {
+                    const entry = findEntry(request);
+                    if (entry && entry.type === 'chat' && entry.status === 'running') {
+                        ctx.inspection.fail(new Error(emittedError.message || 'Upstream request failed'), emittedError.upstreamStatus ?? 500);
+                    }
+                } catch (e) { console.warn('[Runner] inspection.fail threw:', e); }
+            }
             // Runner-side inspector complete. Only advance `type: 'chat'`
             // entries — SD dispatches use `startImageInspection` (creates a
             // `type: 'image'` entry with its own completeImage lifecycle),
@@ -382,23 +400,24 @@ export async function runLukerDispatch(request, response, { endpoint, select }) 
             // `running` → `failed` so /api/generation/active stops handing
             // out a zombie id that keeps ticking until the 2h TTL prune
             // reaper collects it; (3) mark the request-inspector entry as
-            // errored with an explicit 500 so the UI shows a fault instead
-            // of a perma-pending row. Every step wrapped in its own
+            // errored with the real upstream status when one exists (falling
+            // back to 500) so the UI shows a fault instead of a perma-pending
+            // row. Every step wrapped in its own
             // try/catch: any one throwing must not prevent the others (a
             // failInspection throw was previously swallowing the
             // failGenerationJob call above the fix).
             try { ctx.emit.error(err); } catch (e) { console.warn('[Runner] emit.error threw:', e); }
-            try { failGenerationJob(job, err?.message || String(err)); } catch (e) { console.warn('[Runner] failGenerationJob threw:', e); }
+            const failure = emittedError || normalizeDispatchError(err);
+            try { failGenerationJob(job, failure.message || err?.message || String(err), failure); } catch (e) { console.warn('[Runner] failGenerationJob threw:', e); }
             try {
                 const entry = findEntry(request);
                 if (entry && entry.type === 'chat') {
-                    // Explicit 500: an unhandled dispatch throw is not an
-                    // upstream 4xx (those go through the dispatch's own
-                    // !resp.ok branch which sets httpStatus to the real
-                    // upstream code). Route through ctx.inspection.fail so
+                    // Preserve a structured upstream status when the throw
+                    // carries one; plain unhandled dispatch throws still fall
+                    // back to 500. Route through ctx.inspection.fail so
                     // dispatches that override the inspection facade (tests)
                     // see the same call site.
-                    ctx.inspection.fail(err, 500);
+                    ctx.inspection.fail(err, failure.upstreamStatus ?? 500);
                 }
             } catch (e) { console.warn('[Runner] inspection.fail threw:', e); }
         }

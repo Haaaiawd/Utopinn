@@ -455,7 +455,7 @@ function buildGenerationJobRequestMeta(request, persistTarget) {
             lukerGeneration?.theater
             || lukerGeneration?.structured
             || persistTarget?.theater
-            || persistTarget?.structured
+            || persistTarget?.structured,
         ),
         directories: {
             chats: String(request.user?.directories?.chats || ''),
@@ -536,6 +536,9 @@ export function createGenerationJob(request, options) {
         events: [],
         lastSeq: 0,
         error: '',
+        upstreamStatus: null,
+        errorClass: '',
+        bodySnippet: '',
         persisted: false,
         persistTarget,
         chatKey,
@@ -572,6 +575,9 @@ export function createGenerationJob(request, options) {
     job.status = 'running';
     job.updatedAt = now;
     job.error = '';
+    job.upstreamStatus = null;
+    job.errorClass = '';
+    job.bodySnippet = '';
     job.persisted = false;
     job.persistTarget = persistTarget;
     job.chatKey = chatKey;
@@ -707,6 +713,8 @@ function notifyJobStatus(job) {
         text: job.text,
         last_seq: job.lastSeq,
         error: job.error || '',
+        upstreamStatus: job.upstreamStatus ?? null,
+        errorClass: job.errorClass || undefined,
         finished_at: job.finishedAt || null,
     });
     emitJobTransition(job);
@@ -844,7 +852,7 @@ function emitJobTransition(job) {
     } catch { /* 观测面绝不炸 job 生命周期 */ }
 }
 
-export function failGenerationJob(job, errorMessage = 'Unknown error occurred') {
+export function failGenerationJob(job, errorMessage = 'Unknown error occurred', details = {}) {
     if (!job) {
         return;
     }
@@ -857,6 +865,11 @@ export function failGenerationJob(job, errorMessage = 'Unknown error occurred') 
     job.persistenceInFlight = false;
     job.status = 'failed';
     job.error = String(errorMessage || 'Unknown error occurred');
+    job.upstreamStatus = Number.isFinite(Number(details.upstreamStatus)) && Number(details.upstreamStatus) > 0
+        ? Number(details.upstreamStatus)
+        : null;
+    job.errorClass = typeof details.errorClass === 'string' && details.errorClass ? details.errorClass : 'unknown';
+    job.bodySnippet = typeof details.bodySnippet === 'string' ? details.bodySnippet : '';
     job.updatedAt = Date.now();
     job.finishedAt = Date.now();
     job.abortController = null;
@@ -1702,6 +1715,8 @@ export function listGenerationJobsForRequest(request) {
             chatKey: job.chatKey ?? null,
             textPreview: String(job.text ?? '').slice(0, 120),
             error: job.error || null,
+            upstreamStatus: job.upstreamStatus ?? null,
+            errorClass: job.errorClass || null,
             persisted: Boolean(job.persisted),
             eventCount: Array.isArray(job.events) ? job.events.length : 0,
             hasTrace: job.trace != null,

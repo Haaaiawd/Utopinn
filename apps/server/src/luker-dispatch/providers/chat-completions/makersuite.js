@@ -46,10 +46,10 @@ import {
     convertGeminiToolChoice,
     getConfigValue,
     modelIdMatchesFamily,
-    tryParse,
 } from '../../../util.js';
 import { normalizeGeminiResponseToOAI } from '../../../endpoints/backends/chat-completions.js';
 import { pipeResponseBodyToEmit } from '../../response-stream.js';
+import { createUpstreamHttpError } from '../../upstream-errors.js';
 import { normalizeReasoningToken } from './reasoning-params.js';
 import { normalizeProviderBaseUrl } from '../../../util/base-url.js';
 
@@ -346,7 +346,13 @@ export async function dispatchMakerSuite(ctx) {
     }
 
     const requestBody = getGeminiBody();
-    console.debug(`${apiName} request:`, requestBody);
+    const serializedRequestBody = JSON.stringify(requestBody);
+    console.debug(`${apiName} request summary:`, {
+        model,
+        stream,
+        contentCount: Array.isArray(requestBody.contents) ? requestBody.contents.length : 0,
+        bodyBytes: Buffer.byteLength(serializedRequestBody, 'utf8'),
+    });
 
     try {
         const apiVersion = getConfigValue('gemini.apiVersion', 'v1beta');
@@ -407,7 +413,7 @@ export async function dispatchMakerSuite(ctx) {
 
         ctx.inspection.attach(url, apiKey || '', requestBody);
         const generateResponse = await ctx.fetch(url, {
-            body: JSON.stringify(requestBody),
+            body: serializedRequestBody,
             method: 'POST',
             headers: headers,
             signal: ctx.signal,
@@ -420,26 +426,29 @@ export async function dispatchMakerSuite(ctx) {
         // client hangs on subscribe races with setImmediate dispatch.
         ctx.emit.head({ status: generateResponse.status, headers: generateResponse.headers });
 
+        if (!generateResponse.ok) {
+            let errorText = '';
+            try { errorText = await generateResponse.text(); } catch { /* body already consumed */ }
+            const err = createUpstreamHttpError({
+                providerName: apiName,
+                status: generateResponse.status,
+                statusText: generateResponse.statusText,
+                bodyText: errorText,
+                secrets: [apiKey, authHeader],
+            });
+            console.warn(`${apiName} upstream error:`, {
+                status: err.upstreamStatus,
+                errorClass: err.errorClass,
+                bodySnippet: err.bodySnippet,
+            });
+            ctx.inspection.fail(err, generateResponse?.status ?? 502);
+            ctx.emit.error(err);
+            return;
+        }
+
         if (stream) {
             await pipeResponseBodyToEmit(generateResponse, ctx);
         } else {
-            if (!generateResponse.ok) {
-                let errorText = '';
-                try { errorText = await generateResponse.text(); } catch { /* body already consumed */ }
-                console.warn(`${apiName} API returned error: ${generateResponse.status} ${generateResponse.statusText} ${errorText}`);
-                const msg = `${apiName} upstream ${generateResponse.status}: ${errorText}`;
-                ctx.inspection.fail(new Error(msg), generateResponse?.status ?? 502);
-                // Legacy shape: always deliver a JSON envelope so client-side
-                // `await response.json()` succeeds (parses upstream body when
-                // possible, falls back to `{error:true}` sentinel for empty
-                // or non-JSON bodies). Matches
-                // `res.status(500).send(tryParse(errorText) ?? {error:true})`.
-                const envelope = errorText ? (tryParse(errorText) ?? { error: true }) : { error: true };
-                ctx.emit.chunk(new TextEncoder().encode(JSON.stringify(envelope)));
-                ctx.emit.end();
-                return;
-            }
-
             /** @type {any} */
             const generateResponseJson = await generateResponse.json();
 
