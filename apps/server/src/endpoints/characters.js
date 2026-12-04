@@ -28,6 +28,7 @@ import { ByafParser } from '../byaf.js';
 import { CharXParser, persistCharXAssets } from '../charx.js';
 import { extractCardAppFiles, packCardAppFiles, deleteCardAppFiles } from './card-app.js';
 import { deleteRecentChatIndexEntriesUnderDirectory, invalidateRecentChatIndex, refreshRecentChatIndexEntry } from './chats.js';
+import { recordCharacterContentDeletion } from './content-manager.js';
 import { PatchTestFailedError, PatchMissingParentError, UnsupportedPatchOpError } from '../storage/errors.js';
 import { getChatRepo, getWorldInfoRepo } from '../storage/index.js';
 import { createPrivateRepresentation, sendJsonResource, sendPrivateRepresentation, sendResourceReadError } from '../http-resource-cache.js';
@@ -2129,6 +2130,11 @@ router.post('/delete', validateAvatarUrlMiddleware, async function (request, res
     deleteAllCharacterStateSidecars(avatarPath);
     fs.unlinkSync(avatarPath);
     invalidateThumbnail(request.user.directories, 'avatar', request.body.avatar_url);
+    try {
+        await recordCharacterContentDeletion(request.user.directories, request.body.avatar_url);
+    } catch (markError) {
+        console.warn('Failed to record deleted character content delivery:', markError);
+    }
 
     // Take the character-owned asset folders with the card, or they linger
     // on disk with no UI path to reach them again. Callers that already

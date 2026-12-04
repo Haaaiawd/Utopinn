@@ -705,6 +705,48 @@ export async function seedContentForUser(contentIndex, directories, forceCategor
 }
 
 /**
+ * Records that a user deleted a character file which a content source offers.
+ *
+ * The content log is otherwise a delivery journal, not a preference store —
+ * but for a character delete it is also the only durable per-account bit the
+ * boot-time content pass consults. Legacy accounts can have the starter PNG
+ * on disk without a matching log line (the account predates the starter, or
+ * the log was lost); without this mark the next restart interprets the delete
+ * as "not delivered yet" and resurrects the card. Appending the matching
+ * index filenames makes an explicit delete suppress later automatic delivery.
+ * Deliberate reset/backfill paths can still reseed by rebuilding the account
+ * root or running the maintenance script.
+ *
+ * @param {import('../users.js').UserDirectoryList} directories User directories
+ * @param {string} avatarFileName Deleted character file basename (png/json/…)
+ * @returns {Promise<string[]>} Index filenames newly appended to content.log
+ */
+export async function recordCharacterContentDeletion(directories, avatarFileName) {
+    const basename = path.basename(String(avatarFileName ?? ''));
+    if (!basename) return [];
+
+    const matches = getContentIndex(CONTENT_SCOPE.USER)
+        .filter((item) => item.type === CONTENT_TYPES.CHARACTER && path.basename(item.filename) === basename)
+        .map((item) => item.filename);
+    if (matches.length === 0) return [];
+
+    const contentLogPath = path.join(directories.root, 'content.log');
+    const lines = getContentLog(contentLogPath).filter((line) => line.trim());
+    const added = [];
+    for (const filename of matches) {
+        if (!lines.includes(filename)) {
+            lines.push(filename);
+            added.push(filename);
+        }
+    }
+    if (added.length > 0) {
+        fs.mkdirSync(directories.root, { recursive: true });
+        writeFileAtomicSync(contentLogPath, lines.join('\n'));
+    }
+    return added;
+}
+
+/**
  * Seeds global content that is not user-specific, such as error pages.
  * @param {ContentItem[]} contentIndex Content index
  * @returns {Promise<boolean>} Whether any content was added

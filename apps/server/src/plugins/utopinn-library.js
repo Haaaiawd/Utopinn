@@ -51,6 +51,7 @@ import {
 import { isCharacterStateSidecarFileName, deleteAllCharacterStateSidecars, resolveCharacterFilePath, CHARACTER_FILE_EXTS } from '../services/character-state.js';
 import { readCharacterFolderName, isCharacterFolderNameShared } from '../character-assets.js';
 import { deleteCardAppFiles } from '../endpoints/card-app.js';
+import { recordCharacterContentDeletion } from '../endpoints/content-manager.js';
 import { checkUserStorageQuota } from '../users.js';
 import { emit as diagEmit } from '../services/diag-bus.js';
 import { buildGreetingFloor, buildGroupGreetingFloors, isEmptySystemSeedFloor, resolveGreetingName1 } from '../services/greeting-seed.js';
@@ -1751,6 +1752,11 @@ export function apply(ctx) {
             deleteAllCharacterStateSidecars(avatarPath);
             fs.unlinkSync(avatarPath);
             invalidateThumbnail(request.user.directories, 'avatar', path.basename(avatarPath));
+            try {
+                await recordCharacterContentDeletion(request.user.directories, path.basename(avatarPath));
+            } catch (markError) {
+                console.warn('Failed to record deleted character content delivery:', markError);
+            }
 
             if (ownedFolderName) {
                 const sharedName = await isCharacterFolderNameShared(

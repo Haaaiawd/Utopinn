@@ -152,6 +152,7 @@ export function CharView() {
             await deleteCharacter(dir, { deleteChats: delChats });
             await s.refreshCards();
             void s.refreshChats();
+            if (s.activeChat.startsWith(`${dir}/`)) s.selectChat('');
             s.setView('home');
         } catch (e) {
             setDelErr(e instanceof Error ? e.message : String(e));

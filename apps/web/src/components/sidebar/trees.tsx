@@ -232,6 +232,19 @@ export function ChatTree() {
                 )}
             </div>
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-2.5 pb-4">
+                {shell.chatsError && (
+                    <div className="rounded-xl border border-[color:var(--border-strong)] bg-[color:var(--bg-surface)] px-3 py-2.5">
+                        <div className="text-[12px] font-medium text-[color:var(--fg-primary)]">{t('panel.loadFailed')}</div>
+                        <div className="mt-0.5 truncate text-[11px] text-[color:var(--fg-muted)]" title={shell.chatsError}>{shell.chatsError}</div>
+                        <button
+                            type="button"
+                            className="mt-2 h-6 rounded-md border border-[color:var(--border-strong)] px-2.5 text-[11px] font-medium text-[color:var(--fg-primary)] transition-colors hover:bg-[color:var(--bg-surface-hover)]"
+                            onClick={() => void shell.refreshChats()}
+                        >
+                            {t('panel.retry')}
+                        </button>
+                    </div>
+                )}
                 {pinned.length > 0 && (
                     <div className="space-y-0.5">
                         <div className={sect}><span>{t('tree.pinned')}</span></div>
