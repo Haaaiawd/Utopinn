@@ -1,0 +1,2 @@
+packages/api-client/src/stream.ts whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+packages/api-client/tests/stream.test.mjs whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
