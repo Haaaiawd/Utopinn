@@ -154,10 +154,17 @@ export class PresetRepo {
     // this in a single withTransaction means SQL engines reuse one connection
     // and FS mode opens each file once instead of round-tripping through the
     // Repo. Sorted by name ASC to match FS readdir's default presentation.
-    async listWithDocs(handle, apiId, { fresh = false } = {}) {
+    //
+    // tolerant (opt-in, for startup hydration): every enumerable name stays in
+    // the result; a per-entry read/parse failure (e.g. PRESET_DOCUMENT_INVALID
+    // from one corrupt file) omits that entry's `doc` instead of failing the
+    // whole batch. Strict mode (default) keeps throwing — existing callers'
+    // error contract is unchanged. Tolerant results cache under a separate key
+    // so a degraded entry never leaks into strict callers.
+    async listWithDocs(handle, apiId, { fresh = false, tolerant = false } = {}) {
         const dirKey = PRESET_FOLDER_BY_API_ID[apiId];
         if (!dirKey) throw new Error(`PresetRepo.listWithDocs: invalid apiId ${apiId}`);
-        const cacheKey = this._docsCacheKey(handle, apiId);
+        const cacheKey = this._docsCacheKey(handle, apiId) + (tolerant ? '::tolerant' : '');
         const hit = this._docsCache.get(cacheKey);
         if (!fresh && hit && hit.expiresAt > Date.now()) return hit.docs;
         return this._engine.withTransaction(handle, async (tx) => {
@@ -166,8 +173,14 @@ export class PresetRepo {
             for (const entry of entries) {
                 const name = entry?.key?.name;
                 if (!name) continue;
-                const doc = await tx.getResource({ kind: 'preset', handle, dirKey, name });
+                let doc = null;
+                try {
+                    doc = await tx.getResource({ kind: 'preset', handle, dirKey, name });
+                } catch (error) {
+                    if (!tolerant) throw error;
+                }
                 if (doc != null) out.push({ name, doc });
+                else if (tolerant) out.push({ name });
             }
             out.sort((a, b) => a.name.localeCompare(b.name));
             if (!fresh) this._docsCache.set(cacheKey, { docs: out, expiresAt: Date.now() + this._docsCacheTtlMs });

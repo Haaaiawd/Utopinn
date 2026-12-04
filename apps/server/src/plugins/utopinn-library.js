@@ -999,7 +999,9 @@ export function apply(ctx) {
             const includeDocs = ['1', 'true', 'yes'].includes(String(request.query.includeDocs || '').toLowerCase());
             const repo = getPresetRepo();
             const items = includeDocs
-                ? (await repo.listWithDocs(request.user.profile.handle, apiId, { fresh: true })).map((entry) => ({ name: entry.name, doc: entry.doc }))
+                // tolerant:启动批量水合容忍单个损坏预设 —— 名字保留、doc 省略,
+                // 不让一个坏文件把整个选择器打回 mock/stale(PR #88 review)。
+                ? (await repo.listWithDocs(request.user.profile.handle, apiId, { fresh: true, tolerant: true })).map((entry) => ({ name: entry.name, doc: entry.doc }))
                 : (await repo.list(request.user.profile.handle, apiId))
                     .map((entry) => ({ name: entry?.key?.name }))
                     .filter((item) => typeof item.name === 'string' && item.name.length > 0);
