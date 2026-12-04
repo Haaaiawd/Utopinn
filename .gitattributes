@@ -1,5 +1,0 @@
-# Mixed-EOL repository: many source trees were authored with CRLF on
-# Windows and have been committed as-is (apps/server has its own stricter
-# .gitattributes normalizing to LF). A CR before the line feed is the CRLF
-# terminator, not whitespace damage — keep all other default checks on.
-* whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
