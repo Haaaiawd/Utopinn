@@ -1063,6 +1063,7 @@ const PROFILE_PRESETS: Record<ConnectionProfileFormat, { id: string; label: stri
         { id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1' },
         { id: 'moonshot', label: 'Moonshot', baseUrl: 'https://api.moonshot.ai/v1' },
         { id: 'groq', label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1' },
+        { id: 'aistudio', label: 'AI Studio / Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/' },
         { id: 'custom', label: 'Custom', baseUrl: '' },
     ],
     anthropic: [
@@ -1240,6 +1241,13 @@ function ProfileEditor({ profile, secrets, done }: {
                         ))}
                     </div>
                 </div>
+                {presetId === 'aistudio' && (
+                    <div className="inset-row">
+                        <div className="text-[10.5px] leading-4 text-[color:var(--fg-muted)]">
+                            {t('st.conn.aiStudioQuotaHint')}
+                        </div>
+                    </div>
+                )}
                 {/* Base URL:openai 面必填;anthropic 面留空走官方默认端点。 */}
                 <div className="inset-row flex-col !items-stretch gap-1.5">
                     <div className="flex items-center justify-between">

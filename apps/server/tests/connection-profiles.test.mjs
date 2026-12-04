@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
+import http from 'node:http';
 import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { getConfigFilePath, reloadConfigCache, setConfigFilePath } from '../src/util.js';
@@ -504,6 +505,47 @@ test('路由:草稿瞬时 key 剥 missing —— anthropic 空 url 草稿不再 
     /* 死端口草稿有 key → 确定性 unreachable(不过 missing 闸就发不出请求)。 */
     const dead = await api('POST', '/api/utopinn/connection/test', { format: 'anthropic', baseUrl: 'http://127.0.0.1:9/', key: 'x' });
     assert.equal(dead.json.error, 'unreachable');
+});
+
+test('路由:Gemini OpenAI-compatible v1beta/openai 草稿探测 → Bearer + /models', async () => {
+    const hits = [];
+    const upstream = http.createServer((req, res) => {
+        hits.push({ method: req.method, url: req.url, authorization: req.headers.authorization ?? '' });
+        if (req.method === 'GET' && req.url === '/v1beta/openai/models') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({
+                object: 'list',
+                data: [
+                    { id: 'gemini-2.5-flash', object: 'model', owned_by: 'google' },
+                    { id: 'gemini-2.5-pro', object: 'model', owned_by: 'google' },
+                ],
+            }));
+            return;
+        }
+        res.writeHead(404, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'not found' }));
+    });
+    await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+    try {
+        const baseUrl = `http://127.0.0.1:${upstream.address().port}/v1beta/openai/`;
+        const target = { format: 'openai', baseUrl, key: 'gemini-key', fresh: true };
+        const probe = await api('POST', '/api/utopinn/connection/test', target);
+        assert.equal(probe.status, 200);
+        assert.equal(probe.json.ok, true);
+        assert.equal(probe.json.modelCount, 2);
+        assert.equal(probe.json.upstreamStatus, 200);
+
+        const models = await api('POST', '/api/utopinn/connection/models', target);
+        assert.equal(models.status, 200);
+        assert.deepEqual(models.json.items.map((m) => m.id), ['gemini-2.5-flash', 'gemini-2.5-pro']);
+        assert.equal(models.json.error, undefined);
+
+        assert.equal(hits.length, 2);
+        assert.ok(hits.every((h) => h.method === 'GET' && h.url === '/v1beta/openai/models'));
+        assert.ok(hits.every((h) => h.authorization === 'Bearer gemini-key'));
+    } finally {
+        await new Promise((resolve) => upstream.close(resolve));
+    }
 });
 
 test('路由:PUT /secrets activate:false 不挤池 active 槽', async () => {

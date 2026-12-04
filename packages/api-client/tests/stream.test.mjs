@@ -46,6 +46,24 @@ test('parseSseDeltaLine: delta/reasoning/luker/done, comments ignored', () => {
     assert.equal(parseSseDeltaLine('data: {bad json'), null);
 });
 
+test('parseSseDeltaLine: Gemini native text/thought parts, metadata frames stay empty', () => {
+    assert.deepEqual(
+        parseSseDeltaLine('data: {"candidates":[{"content":{"parts":[{"text":"he"}]}}]}'),
+        { delta: 'he', reasoning: '' });
+    assert.deepEqual(
+        parseSseDeltaLine('data: {"candidates":[{"content":{"parts":[{"text":"he"},{"text":"inner","thought":true},{"text":"llo"}]}}]}'),
+        { delta: 'hello', reasoning: 'inner' });
+    assert.deepEqual(
+        parseSseDeltaLine('data: {"candidates":[{"content":{"parts":[{"thinking":"summary"}]}}]}'),
+        { delta: '', reasoning: 'summary' });
+    assert.equal(
+        parseSseDeltaLine('data: {"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"totalTokenCount":3}}'),
+        null);
+    assert.equal(
+        parseSseDeltaLine('data: {"candidates":[{"content":{"parts":[]}}]}'),
+        null);
+});
+
 test('SseDeltaDecoder: byte-split chunks accumulate correctly + flush tail', () => {
     const d = new SseDeltaDecoder();
     // split mid-line: 'data: {"cho' + 'ices":...'
@@ -59,6 +77,9 @@ test('SseDeltaDecoder: byte-split chunks accumulate correctly + flush tail', () 
     const d2 = new SseDeltaDecoder();
     assert.deepEqual(d2.push('data: {"choices":[{"delta":{"content":"tail"}}]}'), []);
     assert.equal(d2.flush()[0].delta, 'tail');
+    const d3 = new SseDeltaDecoder();
+    assert.deepEqual(d3.push('data: {"candidates":[{"content":{"parts":[{"text":"native-tail"}]}}]}'), []);
+    assert.equal(d3.flush()[0].delta, 'native-tail');
 });
 
 test('base64 portable round-trip (pure-js path exercised too)', () => {
@@ -132,6 +153,27 @@ test('streamJob: ticket→protocol handshake, resume, ping→pong, deltas, end',
     assert.equal(result.frames.end, 1);
     assert.equal(result.error, null);
     assert.deepEqual(deltas, ['Hello, ', 'world']);
+});
+
+test('streamJob: Gemini native SSE frames accumulate text and reasoning incrementally', async () => {
+    const geminiSse = (parts) => `data: ${JSON.stringify({ candidates: [{ content: { parts } }] })}\n\n`;
+    const frames = [
+        { type: 'chunk', request_id: 'jg', seq: 1, data: b64(geminiSse([{ text: 'inner ', thought: true }])) },
+        { type: 'chunk', request_id: 'jg', seq: 2, data: b64(geminiSse([{ text: 'he' }, { text: 'llo' }])) },
+        { type: 'chunk', request_id: 'jg', seq: 3, data: b64('data: {"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"totalTokenCount":8}}\n\n') },
+        { type: 'end', request_id: 'jg', seq: 4 },
+    ];
+    const factory = fakeWsFactory(frames);
+    const deltas = [];
+    const thoughts = [];
+    const result = await streamJobEvents({
+        ticket: async () => 't', wsUrl: () => 'ws://s', wsFactory: () => factory,
+    }, 'jg', { onDelta: (d) => deltas.push(d), onReasoning: (d) => thoughts.push(d), waitMs: 5_000 });
+    assert.equal(result.streamed, 'hello');
+    assert.equal(result.reasoned, 'inner ');
+    assert.deepEqual(deltas, ['hello']);
+    assert.deepEqual(thoughts, ['inner ']);
+    assert.equal(result.error, null);
 });
 
 test('streamJob: job error frame surfaces via onError + result.error', async () => {
