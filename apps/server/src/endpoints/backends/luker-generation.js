@@ -551,6 +551,7 @@ export function createGenerationJob(request, options) {
         persistenceInFlight: false,
         requestMeta: null,
         modelName: '',
+        attempts: [],
         // TASK-044:结构化产出的解析快照({text,name,extra}|null),
         // completeGenerationJobFromText 落定,GET /jobs/:id 透出。
         theater: null,
@@ -568,6 +569,7 @@ export function createGenerationJob(request, options) {
         job.events = [];
         job.lastSeq = 0;
         job.text = '';
+        job.attempts = [];
         job.theater = null; // 回收重跑:上一轮结构化快照一并清,防串戏
     }
 
@@ -1463,6 +1465,8 @@ export function abortGenerationJobForInspector(job, reason = 'Aborted from reque
     job.status = 'cancelled';
     job.cancelledByUser = true;
     job.error = String(reason || 'Aborted from request inspector');
+    job.upstreamStatus = null;
+    job.errorClass = 'aborted';
     job.updatedAt = Date.now();
     job.finishedAt = Date.now();
     job.persisted = false;
@@ -1505,6 +1509,8 @@ export function cancelGenerationJobForRequest(request, jobId, reason = 'Cancelle
     job.status = 'cancelled';
     job.cancelledByUser = true;
     job.error = String(reason || 'Cancelled by user');
+    job.upstreamStatus = null;
+    job.errorClass = 'aborted';
     job.updatedAt = Date.now();
     job.finishedAt = Date.now();
     job.persisted = false;

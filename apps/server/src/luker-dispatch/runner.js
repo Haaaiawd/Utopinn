@@ -16,6 +16,15 @@ import {
 } from '../request-inspector.js';
 import { createDispatchContext } from './context.js';
 import { normalizeDispatchError } from './upstream-errors.js';
+import {
+    createGenerationAttempt,
+    createAttemptTimeoutError,
+    extractUsageFromInspectionPayloads,
+    finalizeGenerationAttempt,
+    noteGenerationAttemptChunk,
+    noteGenerationAttemptHead,
+    resolveAttemptTimeoutMs,
+} from './attempt-audit.js';
 
 export async function runLukerDispatch(request, response, { endpoint, select }) {
     // Prefer the client-supplied job_id (from body.luker_generation.job_id)
@@ -68,8 +77,63 @@ export async function runLukerDispatch(request, response, { endpoint, select }) 
     // perf 挂 job → /diag/jobs/:id/trace 回放的时序段数据源。
     job.diagId = request.utopinnDiagId ?? null;
     job.perf = request.utopinnPerf ?? null;
-    const abortController = new AbortController();
-    job.abortController = abortController;
+
+    // PR-3: one job currently means one upstream attempt. The job-facing
+    // controller remains the user/cancel controller; the timeout controller
+    // is independent so its abort reason can never be confused with a user
+    // abort. The dispatch sees a composite signal (user OR timeout).
+    const attemptTimeoutMs = resolveAttemptTimeoutMs(request.body);
+    const attempt = createGenerationAttempt(request, { timeoutMs: attemptTimeoutMs });
+    if (!Array.isArray(job.attempts)) {
+        job.attempts = [];
+    }
+    job.attempts.push(attempt);
+
+    const userAbortController = new AbortController();
+    const timeoutAbortController = new AbortController();
+    job.abortController = userAbortController;
+    let firstAbortSource = null;
+    let firstAbortAt = null;
+    const noteAbortSource = (source) => {
+        if (firstAbortSource) return;
+        firstAbortSource = source;
+        firstAbortAt = Date.now();
+    };
+    userAbortController.signal.addEventListener('abort', () => noteAbortSource('user'), { once: true });
+    timeoutAbortController.signal.addEventListener('abort', () => noteAbortSource('timeout'), { once: true });
+    let attemptTimeoutTimer = null;
+    if (attemptTimeoutMs !== null) {
+        attemptTimeoutTimer = setTimeout(() => {
+            timeoutAbortController.abort(createAttemptTimeoutError(attemptTimeoutMs));
+        }, attemptTimeoutMs);
+        attemptTimeoutTimer.unref?.();
+    }
+    let dispatchSignal = userAbortController.signal;
+    if (attemptTimeoutMs !== null) {
+        if (typeof AbortSignal.any === 'function') {
+            dispatchSignal = AbortSignal.any([userAbortController.signal, timeoutAbortController.signal]);
+        } else {
+            // Node >=24 has AbortSignal.any; this fallback only keeps the
+            // composite-signal contract explicit for embedded/alternate runtimes.
+            const linkedAbortController = new AbortController();
+            const linkAbort = (sourceSignal) => {
+                if (sourceSignal.aborted) {
+                    linkedAbortController.abort(sourceSignal.reason);
+                    return;
+                }
+                sourceSignal.addEventListener('abort', () => linkedAbortController.abort(sourceSignal.reason), { once: true });
+            };
+            linkAbort(userAbortController.signal);
+            linkAbort(timeoutAbortController.signal);
+            dispatchSignal = linkedAbortController.signal;
+        }
+    }
+    // createDispatchContext only needs signal + abort(). abort() deliberately
+    // stays job/user-scoped; the timeout controller is runner-owned.
+    const abortController = {
+        signal: dispatchSignal,
+        abort(reason) { userAbortController.abort(reason); },
+    };
 
     // Client-disconnect notification pipe.
     //
@@ -209,10 +273,71 @@ export async function runLukerDispatch(request, response, { endpoint, select }) 
             }
         }
         let emittedError = null;
+        let terminalEventKind = null;
+        let terminalEventAt = null;
+        const abortSourceForTerminal = () => {
+            if (!firstAbortSource) return null;
+            // An abort that happens after a real terminal end/error is just
+            // late cleanup noise. An abort before the terminal event (or while
+            // no terminal event exists) owns the attempt outcome.
+            if (terminalEventAt == null || Number(firstAbortAt || 0) <= terminalEventAt) {
+                return firstAbortSource;
+            }
+            return null;
+        };
+        const normalizeTerminalFailure = (failure) => {
+            const normalized = normalizeDispatchError(failure);
+            const abortSource = abortSourceForTerminal();
+            if (abortSource === 'timeout') {
+                return { ...normalized, code: 'timeout', errorClass: 'timeout', upstreamStatus: null };
+            }
+            if (abortSource === 'user') {
+                return { ...normalized, code: 'aborted', errorClass: 'aborted', upstreamStatus: null };
+            }
+            return normalized;
+        };
+        const finalizeAttempt = (failure = null) => {
+            if (attemptTimeoutTimer) {
+                clearTimeout(attemptTimeoutTimer);
+                attemptTimeoutTimer = null;
+            }
+            if (!failure) {
+                finalizeGenerationAttempt(attempt, {
+                    chars: String(job.text ?? '').length,
+                    usage: extractUsageFromInspectionPayloads(inspectionEvents),
+                });
+                return null;
+            }
+            const normalized = normalizeTerminalFailure(failure);
+            finalizeGenerationAttempt(attempt, {
+                failure: normalized,
+                errorClassOverride: normalized.errorClass,
+                chars: String(job.text ?? '').length,
+                usage: extractUsageFromInspectionPayloads(inspectionEvents),
+            });
+            return normalized;
+        };
         const ctx = createDispatchContext({
             request, task: job, abortController,
             onCloseHandlers,
             onEmit: (event) => {
+                if (event?.kind === 'end' && firstAbortSource && terminalEventAt == null) {
+                    // Once the attempt abort fires, a late upstream end must not
+                    // be allowed to look like success. This matters most for the
+                    // new timeout controller, but user aborts share the same
+                    // terminal ownership rule.
+                    const localError = firstAbortSource === 'timeout'
+                        ? createAttemptTimeoutError(attemptTimeoutMs ?? 0)
+                        : Object.assign(new Error('Generation attempt aborted'), { code: 'aborted', errorClass: 'aborted' });
+                    event = { kind: 'error', data: normalizeTerminalFailure(localError) };
+                }
+                if ((event?.kind === 'end' || event?.kind === 'error') && terminalEventKind == null) {
+                    terminalEventKind = event.kind;
+                    terminalEventAt = Date.now();
+                }
+                if (event?.kind === 'head') {
+                    noteGenerationAttemptHead(attempt, event.data?.status);
+                }
                 if (event?.kind === 'error' && !emittedError) {
                     emittedError = event.data && typeof event.data === 'object' ? event.data : null;
                 }
@@ -225,6 +350,11 @@ export async function runLukerDispatch(request, response, { endpoint, select }) 
                 // Response bodies stay pending forever.
                 appendGenerationEvent(job, event);
                 if (event?.kind === 'chunk') {
+                    // Runner-owned trailer chunks happen after `end`; they are
+                    // delivery metadata, not upstream first bytes.
+                    if (terminalEventKind == null) {
+                        noteGenerationAttemptChunk(attempt);
+                    }
                     // Chunk-only side channels:
                     //   - accumulate job.text so /jobs/status recovery
                     //     shows live text (frontend `handleStatus` reads
@@ -279,6 +409,17 @@ export async function runLukerDispatch(request, response, { endpoint, select }) 
         });
         try {
             await dispatchFn(ctx);
+            const terminalAbortSource = abortSourceForTerminal();
+            if (!emittedError && terminalAbortSource) {
+                // Some providers swallow AbortError and return normally. The
+                // first abort source still owns the attempt: emit the terminal
+                // error here so timeout never degrades into empty-output/success.
+                const localError = terminalAbortSource === 'timeout'
+                    ? createAttemptTimeoutError(attemptTimeoutMs ?? 0)
+                    : Object.assign(new Error('Generation attempt aborted'), { code: 'aborted', errorClass: 'aborted' });
+                try { ctx.emit.error(localError); } catch { /* best-effort */ }
+                emittedError ??= normalizeTerminalFailure(localError);
+            }
             // Advance the generation job to `awaiting_ack` FIRST so the
             // trailer we emit next reports the current `persisted` flag
             // accurately. `completeGenerationJobFromText` arms the 15s
@@ -324,13 +465,17 @@ export async function runLukerDispatch(request, response, { endpoint, select }) 
             // 若 dispatch 没显式 emit end,兜底 (already terminal → no-op).
             if (!emittedError) {
                 ctx.emit.end();
+                // Finalize after the end event so the end-frame SSE tail flush
+                // can contribute terminal usage frames before usage extraction.
+                finalizeAttempt(null);
             }
             if (emittedError) {
-                try { failGenerationJob(job, emittedError.message || 'Upstream request failed', emittedError); } catch (e) { console.warn('[Runner] failGenerationJob threw:', e); }
+                const failureDetails = finalizeAttempt(emittedError) || emittedError;
+                try { failGenerationJob(job, failureDetails.message || 'Upstream request failed', failureDetails); } catch (e) { console.warn('[Runner] failGenerationJob threw:', e); }
                 try {
                     const entry = findEntry(request);
                     if (entry && entry.type === 'chat' && entry.status === 'running') {
-                        ctx.inspection.fail(new Error(emittedError.message || 'Upstream request failed'), emittedError.upstreamStatus ?? 500);
+                        ctx.inspection.fail(new Error(failureDetails.message || 'Upstream request failed'), failureDetails.upstreamStatus ?? 500);
                     }
                 } catch (e) { console.warn('[Runner] inspection.fail threw:', e); }
             }
@@ -406,9 +551,13 @@ export async function runLukerDispatch(request, response, { endpoint, select }) 
             // try/catch: any one throwing must not prevent the others (a
             // failInspection throw was previously swallowing the
             // failGenerationJob call above the fix).
-            try { ctx.emit.error(err); } catch (e) { console.warn('[Runner] emit.error threw:', e); }
-            const failure = emittedError || normalizeDispatchError(err);
-            try { failGenerationJob(job, failure.message || err?.message || String(err), failure); } catch (e) { console.warn('[Runner] failGenerationJob threw:', e); }
+            const failure = emittedError || normalizeTerminalFailure(err);
+            // When a local timeout/user abort owns the outcome, emit the
+            // reclassified failure (not the raw fetch AbortError) so the wire
+            // error frame carries the same class as the job audit.
+            try { ctx.emit.error(abortSourceForTerminal() ? failure : err); } catch (e) { console.warn('[Runner] emit.error threw:', e); }
+            const failureDetails = finalizeAttempt(failure) || failure;
+            try { failGenerationJob(job, failureDetails.message || err?.message || String(err), failureDetails); } catch (e) { console.warn('[Runner] failGenerationJob threw:', e); }
             try {
                 const entry = findEntry(request);
                 if (entry && entry.type === 'chat') {
@@ -417,7 +566,7 @@ export async function runLukerDispatch(request, response, { endpoint, select }) 
                     // back to 500. Route through ctx.inspection.fail so
                     // dispatches that override the inspection facade (tests)
                     // see the same call site.
-                    ctx.inspection.fail(err, failure.upstreamStatus ?? 500);
+                    ctx.inspection.fail(err, failureDetails.upstreamStatus ?? 500);
                 }
             } catch (e) { console.warn('[Runner] inspection.fail threw:', e); }
         }

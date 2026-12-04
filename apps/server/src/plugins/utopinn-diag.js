@@ -498,6 +498,7 @@ export function apply(ctx) {
             upstreamStatus: job.upstreamStatus ?? null,
             errorClass: job.errorClass || null,
             bodySnippet: job.bodySnippet || null,
+            attempts: Array.isArray(job.attempts) ? job.attempts : [],
             persisted: Boolean(job.persisted),
             lastSeq: job.lastSeq ?? 0,
             eventCount: Array.isArray(job.events) ? job.events.length : 0,
