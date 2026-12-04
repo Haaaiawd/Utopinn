@@ -16,6 +16,7 @@ import type { ChangeEvent, ReactNode } from 'react';
 import { useShell } from '../../kernel/context';
 import { useI18n } from '../../i18n';
 import { Icon, type IconName } from '../Icon';
+import { MissingPresetNotice } from '../MissingPresetNotice';
 import { PanelEmpty, PanelError, chatKey, thCallTarget, useRemote } from '../panels/panelShared';
 import { cardData, embeddedBookEntriesCount, loadCharDoc, charImageUrl, type CardItem } from '../../api/characters';
 import { listWorlds, getWorld, saveWorld, deleteWorld, wbStudioFocus, type WorldDoc, type WorldListItem, type WorldEntry } from '../../api/worlds';
@@ -1068,6 +1069,7 @@ function PresetsPage() {
 
     return (
         <div className="space-y-3">
+            <MissingPresetNotice />
             {/* 页级操作:新建空档 / 行内复制 / 行内删除(两步确认)。
                 副标题只由 StudioShell 页头渲,此容器只留操作钮。 */}
             <div className="flex items-center justify-end gap-2">

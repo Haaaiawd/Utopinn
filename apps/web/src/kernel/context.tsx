@@ -244,6 +244,9 @@ export interface ShellCtx {
     connProfiles: ConnectionProfile[];
     presets: PresetItem[];
     activePresetId: string;
+    /** settings 里仍指向、但当前账号预设列表中不存在的 openai 预设名。
+     *  只读提示用:保留旧引用,不自动改写/回退;null = 无悬针。 */
+    missingPresetName: string | null;
     /** 切换激活预设:写回 settings.preset_settings_openai 并装载采样/条目参数。 */
     pickPreset: (id: string) => void;
     /** 激活预设(openai 家族)的整档 doc —— PresetDocEditor 直接读;

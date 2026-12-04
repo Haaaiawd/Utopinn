@@ -2,8 +2,8 @@
 // GET /me(当前用户画像 + admin 标志);POST /change-name & /change-password
 // 同样被 admin 跨 handle 复用(服务端判据:self || request.user.profile.admin)。
 // 全部走 apiFetch(CSRF token + 403 轮换已内建)。
-import { ApiError, apiFetch, assertOk } from './client';
-import type { OAuthProviderMap } from './oauth';
+import { ApiError, apiFetch, assertOk } from './client.ts';
+import type { OAuthProviderMap } from './oauth.ts';
 
 export interface CurrentUser {
     handle: string;
