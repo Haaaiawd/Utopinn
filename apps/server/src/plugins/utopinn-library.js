@@ -48,7 +48,7 @@ import {
     readCharacterStateMerged,
     resolveCharacterFileMerged,
 } from '../services/shared-library.js';
-import { isCharacterStateSidecarFileName, deleteAllCharacterStateSidecars, resolveCharacterFilePath, CHARACTER_FILE_EXTS } from '../services/character-state.js';
+import { isCharacterStateSidecarFileName, deleteAllCharacterStateSidecars, CHARACTER_FILE_EXTS } from '../services/character-state.js';
 import { readCharacterFolderName, isCharacterFolderNameShared } from '../character-assets.js';
 import { deleteCardAppFiles } from '../endpoints/card-app.js';
 import { recordCharacterContentDeletion } from '../endpoints/content-manager.js';
@@ -639,6 +639,7 @@ const PATCHABLE_SETTINGS_SCALAR_KEYS = new Set(['preset_settings_openai']);
 const NESTED_MERGE_SLOTS = Object.freeze({
     world_info_settings: ['world_info'],
     power_user: ['ui_ambience'],
+    oai_settings: ['connection'],
 });
 
 
@@ -2793,8 +2794,7 @@ export function apply(ctx) {
             }
             const sanitizedOps = sanitizeOperationsAgainstLukerGenerationId(ops);
             let existing = null;
-            try { existing = await repo.get(handle, charDir, chatName); }
-            catch (e) { if (!(e instanceof NotFoundError)) throw e; }
+            try { existing = await repo.get(handle, charDir, chatName); } catch (e) { if (!(e instanceof NotFoundError)) throw e; }
             const lastIdx = Math.max(0, (existing?.body?.length ?? 0) - 1);
             // hint-ack 末楼门:doc 命名空间下只有 /body/<lastIdx> 算末楼(整层与子路径都算)
             const hitsLast = ops.some(op => typeof op?.path === 'string'
@@ -3328,8 +3328,7 @@ export function apply(ctx) {
             }
             const sanitizedOps = sanitizeOperationsAgainstLukerGenerationId(ops);
             let existing = null;
-            try { existing = await repo.get(handle, '', chatId, GROUP_CHAT_OPTS(chatId)); }
-            catch (e) { if (!(e instanceof NotFoundError)) throw e; }
+            try { existing = await repo.get(handle, '', chatId, GROUP_CHAT_OPTS(chatId)); } catch (e) { if (!(e instanceof NotFoundError)) throw e; }
             if (existing == null) {
                 return response.status(404).send({ error: `Chat not found: ${groupId}/${chatId}` });
             }

@@ -38,7 +38,7 @@ export const CONNECTION_KEYS = new Set([
     'kimi_partial_name_source',
     'openrouter_group_models', 'openrouter_sort_models',
     'chutes_sort_models', 'electronhub_sort_models', 'electronhub_group_models',
-    'connection_profiles', 'connection', 'profile_id',
+    'connection_profiles', 'connection', 'profile_id', 'fallback_chain_id', 'fallbackChains',
 ]);
 
 /**
@@ -111,9 +111,109 @@ export function readConnectionProfiles(oaiSettings) {
                 } : {}),
             },
             ...(p.disabled ? { disabled: true } : {}),
+            ...((str(p.fallbackChainId) || str(p.defaultFallbackChainId)) ? { fallbackChainId: str(p.fallbackChainId) || str(p.defaultFallbackChainId) } : {}),
         });
     }
     return out;
+}
+
+/** Deep-clone a small JSON-shaped settings object; invalid values become null. */
+function cloneSettingsObject(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    try {
+        return typeof structuredClone === 'function' ? structuredClone(value) : JSON.parse(JSON.stringify(value));
+    } catch {
+        try { return JSON.parse(JSON.stringify(value)); } catch { return null; }
+    }
+}
+
+/**
+ * User-level fallback chain settings. Additive and default-off: no chain is
+ * synthesized, migrated, or enabled implicitly. Chains live under
+ * connection.fallbackChains so preset replacement cannot carry them; a
+ * top-level fallbackChains array is accepted as a compatibility read path.
+ */
+export function readFallbackChains(oaiSettings) {
+    const oai = (oaiSettings && typeof oaiSettings === 'object' && !Array.isArray(oaiSettings)) ? oaiSettings : {};
+    const conn = (oai.connection && typeof oai.connection === 'object' && !Array.isArray(oai.connection)) ? oai.connection : {};
+    const raw = Array.isArray(conn.fallbackChains) ? conn.fallbackChains : (Array.isArray(oai.fallbackChains) ? oai.fallbackChains : []);
+    const out = [];
+    for (const chain of raw) {
+        if (!chain || typeof chain !== 'object' || Array.isArray(chain)) continue;
+        const id = str(chain.id);
+        if (!id) continue;
+        const entries = [];
+        for (const entry of Array.isArray(chain.entries) ? chain.entries : []) {
+            if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+            const profileId = str(entry.profileId ?? entry.profile_id);
+            const modelId = str(entry.modelId ?? entry.model_id);
+            if (!profileId || !modelId) continue;
+            const timeout = Number(entry.timeoutMs ?? entry.timeout_ms);
+            entries.push({
+                ...(str(entry.id) ? { id: str(entry.id) } : {}),
+                profileId,
+                modelId,
+                enabled: entry.enabled !== false,
+                timeoutMs: Number.isFinite(timeout) && timeout > 0 ? Math.floor(timeout) : null,
+                capabilities: cloneSettingsObject(entry.capabilities),
+                quotaScope: str(entry.quotaScope ?? entry.quota_scope) || null,
+                limits: cloneSettingsObject(entry.limits),
+                recovery: cloneSettingsObject(entry.recovery),
+                ...(Number.isFinite(Number(entry.weight)) ? { weight: Number(entry.weight) } : {}),
+            });
+        }
+        out.push({
+            id,
+            name: str(chain.name) || id,
+            enabled: chain.enabled !== false,
+            entries,
+        });
+    }
+    return out;
+}
+
+/**
+ * Resolve the additive chain selected for this request. Explicit
+ * fallback_chain_id wins; otherwise the primary profile may name a default
+ * chain. Missing/disabled/unmatched chains deliberately return null — the
+ * caller must then use the strict legacy single-attempt path.
+ */
+export function resolveFallbackChain(oaiSettings, body = {}, primaryProfile = null) {
+    const chains = readFallbackChains(oaiSettings);
+    if (!chains.length) return null;
+    const explicit = str(body.fallback_chain_id);
+    let chain = null;
+    let source = null;
+    if (explicit) {
+        chain = chains.find(item => item.id === explicit) ?? null;
+        source = 'request';
+    } else {
+        const bound = str(primaryProfile?.fallbackChainId ?? primaryProfile?.defaultFallbackChainId);
+        if (!bound) return null;
+        chain = chains.find(item => item.id === bound) ?? null;
+        source = 'profile';
+    }
+    if (!chain || chain.enabled !== true) return null;
+
+    const profiles = readConnectionProfiles(oaiSettings);
+    const entries = [];
+    for (const entry of chain.entries) {
+        if (!entry || entry.enabled !== true) continue;
+        const profile = profiles.find(item => item.id === entry.profileId && !item.disabled);
+        if (!profile) continue;
+        entries.push({
+            ...entry,
+            profileName: profile.name,
+            bodyOverrides: profileDispatchBag(profile, entry.modelId),
+        });
+    }
+    if (entries.length < 2) return null;
+    return {
+        id: chain.id,
+        name: chain.name,
+        source,
+        entries,
+    };
 }
 
 /** connection.activeModel 指针归一化(不校验 profileId 是否实存)。 */
@@ -182,7 +282,7 @@ export function resolveConnectionDispatch(oaiSettings, presetDoc, body = {}) {
             || prof.models.manual[0]
             || null;
         Object.assign(base, profileDispatchBag(prof, model));
-        return { body: base, profile: prof };
+        return { body: base, profile: prof, fallback: resolveFallbackChain(oaiSettings, body, prof) };
     }
     const chatSource = str(body.chat_completion_source)
         || str(oaiSettings?.chat_completion_source)
@@ -192,7 +292,7 @@ export function resolveConnectionDispatch(oaiSettings, presetDoc, body = {}) {
     base.model = (typeof connModel === 'string' && connModel.trim() ? connModel.trim() : null)
         ?? base[`${chatSource}_model`]
         ?? null;
-    return { body: base, profile: null };
+    return { body: base, profile: null, fallback: resolveFallbackChain(oaiSettings, body, null) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -386,5 +486,8 @@ export function sanitizeProfileInput(input, { existing = null, id } = {}) {
             ...(existingModels.lastProbe ? { lastProbe: existingModels.lastProbe } : {}),
         },
         ...(b.disabled !== undefined ? { disabled: !!b.disabled } : (existing?.disabled ? { disabled: true } : {})),
+        ...((b.fallbackChainId !== undefined || b.defaultFallbackChainId !== undefined)
+            ? (str(b.fallbackChainId ?? b.defaultFallbackChainId) ? { fallbackChainId: str(b.fallbackChainId ?? b.defaultFallbackChainId) } : {})
+            : (existing?.fallbackChainId ? { fallbackChainId: existing.fallbackChainId } : {})),
     };
 }

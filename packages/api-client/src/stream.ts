@@ -89,6 +89,42 @@ function parseGeminiNativeDelta(j: GeminiNativePayload): SseDelta | null {
     return (delta || reasoning) ? { delta, reasoning } : null;
 }
 
+interface AnthropicNativePayload {
+    type?: unknown;
+    delta?: {
+        type?: unknown;
+        text?: unknown;
+        thinking?: unknown;
+    };
+    content_block?: {
+        type?: unknown;
+        text?: unknown;
+        thinking?: unknown;
+    };
+}
+
+/**
+ * Anthropic native `/v1/messages` SSE carries assistant text in
+ * content_block_delta.delta.text rather than OpenAI choices. Keep tool-input
+ * JSON out of visible text; it is protocol payload, not chat prose.
+ */
+function parseAnthropicNativeDelta(j: AnthropicNativePayload): SseDelta | null {
+    let delta = '';
+    let reasoning = '';
+    const frameType = String(j.type ?? '');
+    if (frameType === 'content_block_delta' && j.delta && typeof j.delta === 'object') {
+        if (j.delta.type === 'text_delta' && typeof j.delta.text === 'string') delta += j.delta.text;
+        if ((j.delta.type === 'thinking_delta' || j.delta.type === 'reasoning_delta')
+            && typeof j.delta.thinking === 'string') reasoning += j.delta.thinking;
+    }
+    if (frameType === 'content_block_start' && j.content_block && typeof j.content_block === 'object') {
+        if (j.content_block.type === 'text' && typeof j.content_block.text === 'string') delta += j.content_block.text;
+        if ((j.content_block.type === 'thinking' || j.content_block.type === 'redacted_thinking')
+            && typeof j.content_block.thinking === 'string') reasoning += j.content_block.thinking;
+    }
+    return (delta || reasoning) ? { delta, reasoning } : null;
+}
+
 /**
  * Parse ONE SSE line (`data: …`). Returns null for comments/event lines/keepalives.
  * Mirrors CLI parseSSEDelta exactly.
@@ -98,7 +134,7 @@ export function parseSseDeltaLine(line: string): SseDelta | null {
     const payload = line.slice(5).trim();
     if (payload === '[DONE]') return { done: true };
     try {
-        const j = JSON.parse(payload) as GeminiNativePayload & {
+        const j = JSON.parse(payload) as GeminiNativePayload & AnthropicNativePayload & {
             luker?: unknown;
             choices?: { delta?: { content?: string; reasoning_content?: string }; message?: { content?: string; reasoning_content?: string }; text?: string }[];
         };
@@ -107,7 +143,7 @@ export function parseSseDeltaLine(line: string): SseDelta | null {
         const delta = d.content ?? j.choices?.[0]?.text ?? '';
         const reasoning = typeof d.reasoning_content === 'string' ? d.reasoning_content : '';
         if (delta || reasoning) return { delta, reasoning };
-        return parseGeminiNativeDelta(j);
+        return parseGeminiNativeDelta(j) ?? parseAnthropicNativeDelta(j);
     } catch {
         return null;
     }

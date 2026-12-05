@@ -72,6 +72,8 @@ export type PersistTarget =
 
 /** POST /api/utopinn/generate 请求体(核心字段;dispatch 参数按源透传)。 */
 export interface GenerateRequest {
+    /** Explicit fallback chain override. Unknown/disabled chains do not fall back implicitly; the server uses strict single-attempt behavior. */
+    fallback_chain_id?: string;
     /** 单卡路必填;群路(给 groupId)时服务端自解析发言成员卡。 */
     charDir?: string;
     /** 单卡路必填;群路下服务端用群聊文件 id。 */
@@ -213,6 +215,18 @@ export interface GenerationAttemptAudit {
     usage?: Record<string, unknown>;
 }
 
+/** PR-4 additive failover outcome metadata. Absent on legacy single-attempt jobs. */
+export interface GenerationFailoverInfo {
+    chainId: string;
+    chainName: string;
+    source: 'request' | 'profile';
+    status: 'running' | 'succeeded' | 'exhausted' | (string & {});
+    plannedAttempts: number;
+    selectedAttemptIndex: number | null;
+    selectedProfileId?: string;
+    selectedModelId?: string;
+}
+
 /** GET /api/utopinn/jobs/:id → GenerationJobDetail(events 不回传,走 WS resume)。 */
 export interface GenerationJobDetail {
     id: string;
@@ -228,6 +242,8 @@ export interface GenerationJobDetail {
     bodySnippet?: string | null;
     /** PR-3 attempt audit. Currently exactly one entry per dispatch; empty for pre-PR-3 jobs. */
     attempts: GenerationAttemptAudit[];
+    /** Present only when an active user-configured fallback chain orchestrated this job. */
+    failover?: GenerationFailoverInfo | null;
     persisted: boolean;
     lastSeq: number;
     eventCount: number;

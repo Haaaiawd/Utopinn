@@ -555,6 +555,7 @@ export function createGenerationJob(request, options) {
         // TASK-044:结构化产出的解析快照({text,name,extra}|null),
         // completeGenerationJobFromText 落定,GET /jobs/:id 透出。
         theater: null,
+        failover: null,
     };
 
     // A recycled job_id (the client re-POSTs the same job_id when it retries a
@@ -571,6 +572,7 @@ export function createGenerationJob(request, options) {
         job.text = '';
         job.attempts = [];
         job.theater = null; // 回收重跑:上一轮结构化快照一并清,防串戏
+        job.failover = null;
     }
 
     clearGenerationJobPersistenceTimer(job);
@@ -1436,6 +1438,31 @@ export async function completeGenerationJobFromText(request, job, text, modelNam
 export async function completeGenerationJobFromPayload(request, job, payload, modelName = '') {
     const text = extractTextFromFinalPayload(payload);
     return await completeGenerationJobFromText(request, job, text, modelName);
+}
+
+/**
+ * Terminal success for a provider response that is usable protocol output
+ * (for example tool_calls) but contains no persistable chat text. Such a job
+ * must not enter awaiting_ack: the ack/persist recovery path exists to write
+ * a chat floor, and here the correct floor count is zero. The event stream
+ * still carries the original provider response; this transition only records
+ * that generation completed without enabling blank-floor fallback persistence.
+ */
+export function completeGenerationJobWithoutPersistableText(job) {
+    if (!job || ['cancelled', 'failed', 'completed'].includes(String(job.status || ''))) {
+        return false;
+    }
+    job.status = 'completed';
+    job.error = '';
+    job.updatedAt = Date.now();
+    job.finishedAt = Date.now();
+    job.persisted = false;
+    job.persistenceInFlight = false;
+    job.abortController = null;
+    clearGenerationJobPersistenceTimer(job);
+    consumeEphemeralScriptInjectsForJob(job);
+    notifyJobStatus(job);
+    return true;
 }
 
 /**

@@ -61,6 +61,9 @@ function extractDelta(sseText: string): string {
             const frame = JSON.parse(t.slice(5));
             const choice = frame.choices?.[0];
             out += choice?.delta?.content ?? choice?.text ?? '';
+            // Anthropic native SSE (mixed failover chains may switch protocols).
+            if (frame.type === 'content_block_delta' && frame.delta?.type === 'text_delta') out += frame.delta.text ?? '';
+            if (frame.type === 'content_block_start' && frame.content_block?.type === 'text') out += frame.content_block.text ?? '';
         } catch { /* non-JSON data line — skip */ }
     }
     return out;

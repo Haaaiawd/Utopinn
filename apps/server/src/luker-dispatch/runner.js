@@ -26,8 +26,9 @@ import {
     noteGenerationAttemptHead,
     resolveAttemptTimeoutMs,
 } from './attempt-audit.js';
+import { resolveActiveFallbackEntries, runLukerFailoverDispatch } from './failover.js';
 
-export async function runLukerDispatch(request, response, { endpoint, select, attemptAudit = null }) {
+export async function runLukerDispatch(request, response, { endpoint, select, attemptAudit = null, fallback = null }) {
     // Prefer the client-supplied job_id (from body.luker_generation.job_id)
     // when present so /jobs/status?id=<uuid> queries hit the same job the
     // runner created. Legacy client code (openai.js:4201) pre-generates a
@@ -35,6 +36,14 @@ export async function runLukerDispatch(request, response, { endpoint, select, at
     const bodyJobId = String(request.body?.luker_generation?.job_id || '').trim();
     const headerId = String(request.headers?.['x-luker-request-id'] || '').trim();
     const requestId = bodyJobId || headerId || randomUUID();
+
+    // PR-4: failover is strictly opt-in. Chain resolution happens in
+    // connection-dispatch; this gate additionally applies protocol capability
+    // skips against the final dispatch body. Fewer than two usable candidates
+    // falls through to the untouched legacy single-attempt path below.
+    if (fallback && resolveActiveFallbackEntries(fallback, request.body || {}).length >= 2) {
+        return await runLukerFailoverDispatch(request, response, { endpoint, select, attemptAudit, fallback });
+    }
 
     let dispatchFn;
     try {

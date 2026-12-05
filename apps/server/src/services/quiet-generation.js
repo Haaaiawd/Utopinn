@@ -235,6 +235,7 @@ export async function runQuietGeneration({
         await runLukerDispatch(request, response, {
             endpoint: 'utopinn-quiet-generate',
             select: (b) => selectChatCompletionDispatch(b),
+            fallback: connDispatch.fallback,
         });
         if (response.statusCode !== 200) {
             throw new Error(`quiet generation dispatch rejected: ${JSON.stringify(response.body ?? response.statusCode)}`);
