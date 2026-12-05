@@ -47,3 +47,19 @@ test('confirm-save copy exists in both shipped locales', () => {
     assert.match(shellI18n, /'st\.conn\.confirmSave': '确认并保存'/);
     assert.match(shellI18n, /'st\.conn\.confirmSave': 'Confirm & save'/);
 });
+
+test('settings scrollport only uses flex-column layout for the connection tab', () => {
+    const matches = overlays.match(/settingsTab === 'api' \? ' flex flex-col' : ''/g) || [];
+    assert.ok(matches.length >= 2, 'desktop and mobile settings sheets must both scope flex-column layout to the API tab');
+    assert.match(functionBody('ConnectionSection'), /shrink-0 space-y-4/, 'connection list must not shrink inside the API tab scrollport');
+    assert.match(overlays, /min-h-0 flex-1 select-text overflow-y-auto p-4\$\{s\.settingsTab === 'api'/, 'mobile sheet must keep ordinary tabs in normal scroll flow');
+    assert.match(overlays, /min-h-0 flex-1 select-text overflow-y-auto p-5\$\{s\.settingsTab === 'api'/, 'desktop sheet must keep ordinary tabs in normal scroll flow');
+});
+
+test('empty model state is explicit instead of silently absent', () => {
+    const body = functionBody('ProfileEditor');
+    assert.match(body, /data-model-list-panel/, 'model panel must be addressable');
+    assert.match(body, /data-model-empty/, 'empty model state must be rendered and addressable');
+    assert.match(shellI18n, /'st\.conn\.modelsEmpty': '暂无可勾选模型/);
+    assert.match(shellI18n, /'st\.conn\.modelsEmpty': 'No selectable models yet/);
+});

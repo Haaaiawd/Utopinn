@@ -1320,41 +1320,42 @@ function ProfileEditor({ profile, secrets, done }: {
                     </button>
                 </div>
                 {/* 勾选面:探测出的上游清单(默认不勾;已选保留勾)。 */}
-                {(fetched !== null || extraChecked.length > 0) && (
-                    <div className="inset-row flex-col !items-stretch gap-1">
-                        <div className="flex items-center justify-between">
-                            <label className="text-[11px] text-[color:var(--fg-muted)]">{t('st.conn.modelsLabel')}</label>
-                            <span className={`text-[10px] text-[color:var(--fg-faint)] ${mono}`}>
-                                {checked.size}{fetchStale ? ` · ${t('st.conn.staleModels')}` : ''}
-                            </span>
-                        </div>
-                        <div className="max-h-52 space-y-0.5 overflow-y-auto rounded-lg border border-[color:var(--border-hairline)] bg-[color:var(--bg-canvas)] p-1">
-                            {rows.map((id) => {
-                                const on = checked.has(id);
-                                return (
-                                    <button
-                                        key={id}
-                                        type="button"
-                                        className="inset-row-btn flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left"
-                                        onClick={() => toggleCheck(id)}
-                                    >
-                                        <span
-                                            className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border"
-                                            style={{
-                                                borderColor: on ? 'var(--brand)' : 'var(--border-hairline)',
-                                                background: on ? 'var(--brand)' : 'transparent',
-                                                color: 'var(--brand-fg)',
-                                            }}
-                                        >
-                                            {on && <Icon name="check" size={10} />}
-                                        </span>
-                                        <span className={`truncate text-[11.5px] ${mono}`} style={{ color: on ? 'var(--fg-primary)' : 'var(--fg-muted)' }}>{id}</span>
-                                    </button>
-                                );
-                            })}
-                        </div>
+                <div className="inset-row flex-col !items-stretch gap-1" data-model-list-panel>
+                    <div className="flex items-center justify-between">
+                        <label className="text-[11px] text-[color:var(--fg-muted)]">{t('st.conn.modelsLabel')}</label>
+                        <span className={`text-[10px] text-[color:var(--fg-faint)] ${mono}`}>
+                            {checked.size}{fetchStale ? ` · ${t('st.conn.staleModels')}` : ''}
+                        </span>
                     </div>
-                )}
+                    <div className="max-h-52 space-y-0.5 overflow-y-auto rounded-lg border border-[color:var(--border-hairline)] bg-[color:var(--bg-canvas)] p-1" data-model-list>
+                        {rows.length === 0 && (
+                            <div className="px-2 py-2 text-[11px] text-[color:var(--fg-muted)]" data-model-empty>{t('st.conn.modelsEmpty')}</div>
+                        )}
+                        {rows.map((id) => {
+                            const on = checked.has(id);
+                            return (
+                                <button
+                                    key={id}
+                                    type="button"
+                                    className="inset-row-btn flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left"
+                                    onClick={() => toggleCheck(id)}
+                                >
+                                    <span
+                                        className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border"
+                                        style={{
+                                            borderColor: on ? 'var(--brand)' : 'var(--border-hairline)',
+                                            background: on ? 'var(--brand)' : 'transparent',
+                                            color: 'var(--brand-fg)',
+                                        }}
+                                    >
+                                        {on && <Icon name="check" size={10} />}
+                                    </span>
+                                    <span className={`truncate text-[11.5px] ${mono}`} style={{ color: on ? 'var(--fg-primary)' : 'var(--fg-muted)' }}>{id}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
                 {/* 手填模型:上游清单没列的 id 直接进并集。 */}
                 <div className="inset-row flex-col !items-stretch gap-1.5">
                     <label className="text-[11px] text-[color:var(--fg-muted)]">{t('st.conn.manualLabel')}</label>
@@ -1460,7 +1461,7 @@ function ConnectionSection() {
     };
 
     return (
-        <div className="space-y-4">
+        <div className="shrink-0 space-y-4">
             <div className="inset-group">
                 {sorted.map((p) => {
                     const nModels = p.models.checked.length + p.models.manual.length;
@@ -1882,7 +1883,7 @@ function SettingsSheet() {
                         <span className="heading-tight text-[13.5px] font-semibold text-[color:var(--fg-primary)]">{t(`st.${s.settingsTab}`)}</span>
                         <button className="ghost-btn h-7 w-7" onClick={s.closeSettings}><Icon name="x" size={15} /></button>
                     </div>
-                    <div className="flex min-h-0 flex-1 select-text flex-col overflow-y-auto p-5">
+                    <div className={`min-h-0 flex-1 select-text overflow-y-auto p-5${s.settingsTab === 'api' ? ' flex flex-col' : ''}`}>
                         <SettingsTabContent />
                     </div>
                 </div>
@@ -1926,7 +1927,7 @@ function MobileSettingsSheet() {
                     );
                 })}
             </div>
-            <div className="flex min-h-0 flex-1 select-text flex-col overflow-y-auto p-4">
+            <div className={`min-h-0 flex-1 select-text overflow-y-auto p-4${s.settingsTab === 'api' ? ' flex flex-col' : ''}`}>
                 <SettingsTabContent />
             </div>
         </div>
