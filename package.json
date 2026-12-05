@@ -12,7 +12,8 @@
     "web": "pnpm --filter @utopinn/web dev",
     "typecheck": "pnpm -r --if-present typecheck",
     "lint": "pnpm -r --if-present lint",
-    "test": "pnpm -r --if-present test"
+    "test": "pnpm -r --if-present test",
+    "test:web-browser:connection": "python3 tests/web-browser/connection_flow_acceptance.py"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

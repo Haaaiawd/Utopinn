@@ -428,7 +428,7 @@ const zh: Record<string, string> = {
     'st.conn.baseLabel': '反向代理 / 上游地址', 'st.conn.customUrlLabel': '自定义 OpenAI 兼容端点',
     'st.conn.secretLabel': 'API 密钥',
     'st.conn.secretPh': '输入新 API Key 覆盖写入…', 'st.conn.probe': '连通性探测', 'st.conn.probeHint': '点击测试上游鉴权与首包延迟',
-    'st.conn.noModels': '未获取到模型', 'st.conn.configApi': '前往配置 API 与密钥',
+    'st.conn.noModels': '未获取到模型', 'st.conn.modelsEmpty': '暂无可勾选模型;先测试连接拉取,或在下方手填模型 id。', 'st.conn.configApi': '前往配置 API 与密钥',
     'st.conn.profilesError': '模型清单获取失败',
     'st.secrets.add': '新增密钥', 'st.secrets.value': '密钥值(写入后只回显掩码)',
     'st.secrets.labelPh': '备注(可选)', 'st.secrets.save': '保存', 'st.secrets.clear': '清除',
@@ -502,7 +502,7 @@ const zh: Record<string, string> = {
     'st.conn.aiStudioQuotaHint': 'AI Studio 免费层 RPM/RPD 按 Google project 计;同项目多 Key 不叠加额度。本期不含 fallback/冷却。',
     'st.conn.modelsLabel': '可用模型(勾选要用的)', 'st.conn.staleModels': '旧清单',
     'st.conn.manualLabel': '手填模型', 'st.conn.manualPh': '模型 id,回车加入',
-    'st.conn.disableLabel': '停用此配置(不进派发与选择器)',
+    'st.conn.disableLabel': '停用此配置(不进派发与选择器)', 'st.conn.confirmSave': '确认并保存',
     'st.conn.defaultBadge': '默认', 'st.conn.disabledBadge': '已停用',
 };
 
@@ -934,7 +934,7 @@ const en: Record<string, string> = {
     'st.conn.baseLabel': 'Reverse proxy / upstream URL', 'st.conn.customUrlLabel': 'Custom OpenAI-compatible URL',
     'st.conn.secretLabel': 'API key',
     'st.conn.secretPh': 'Enter a new API key to overwrite…', 'st.conn.probe': 'Connectivity probe', 'st.conn.probeHint': 'Test upstream auth and first-byte latency',
-    'st.conn.noModels': 'No models loaded', 'st.conn.configApi': 'Configure API & key',
+    'st.conn.noModels': 'No models loaded', 'st.conn.modelsEmpty': 'No selectable models yet; test the connection to fetch them, or enter model ids below.', 'st.conn.configApi': 'Configure API & key',
     'st.conn.profilesError': 'Failed to load model list.',
     'st.secrets.add': 'Add secret', 'st.secrets.value': 'Secret value (masked after save)',
     'st.secrets.labelPh': 'Label (optional)', 'st.secrets.save': 'Save', 'st.secrets.clear': 'Clear',
@@ -1007,7 +1007,7 @@ const en: Record<string, string> = {
     'st.conn.aiStudioQuotaHint': 'AI Studio free-tier RPM/RPD are counted per Google project; multiple keys in one project do not add quota. Fallback/cooldown are not included in this PR.',
     'st.conn.modelsLabel': 'Available models (check to enable)', 'st.conn.staleModels': 'stale list',
     'st.conn.manualLabel': 'Manual models', 'st.conn.manualPh': 'Model id, Enter to add',
-    'st.conn.disableLabel': 'Disable this profile (excluded from dispatch & picker)',
+    'st.conn.disableLabel': 'Disable this profile (excluded from dispatch & picker)', 'st.conn.confirmSave': 'Confirm & save',
     'st.conn.defaultBadge': 'default', 'st.conn.disabledBadge': 'disabled',
 };
 
