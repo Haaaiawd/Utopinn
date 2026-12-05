@@ -10,6 +10,7 @@
 //   Chunk frames carry base64-encoded upstream SSE bytes; the client decodes
 //   and parses `data:` lines for delta content.
 import { ApiError, apiPost } from './client';
+import { GenerateStreamDecoder } from './generate-stream.ts';
 import type { PreviewRequestBody } from '../types';
 
 export interface GenerateResult {
@@ -41,34 +42,6 @@ export interface JobStreamHandlers {
     onError?: (message: string) => void;
 }
 
-/** base64 → utf8 (browser atob on binary string). */
-function b64decode(b64: string): string {
-    const bin = atob(b64);
-    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-    return new TextDecoder().decode(bytes);
-}
-
-/**
- * SSE frames can split across chunk boundaries — accumulate raw text and only
- * parse frames terminated by the blank-line separator; the tail is carried.
- */
-function extractDelta(sseText: string): string {
-    let out = '';
-    for (const line of sseText.split('\n')) {
-        const t = line.trim();
-        if (!t.startsWith('data:') || t === 'data: [DONE]') continue;
-        try {
-            const frame = JSON.parse(t.slice(5));
-            const choice = frame.choices?.[0];
-            out += choice?.delta?.content ?? choice?.text ?? '';
-            // Anthropic native SSE (mixed failover chains may switch protocols).
-            if (frame.type === 'content_block_delta' && frame.delta?.type === 'text_delta') out += frame.delta.text ?? '';
-            if (frame.type === 'content_block_start' && frame.content_block?.type === 'text') out += frame.content_block.text ?? '';
-        } catch { /* non-JSON data line — skip */ }
-    }
-    return out;
-}
-
 /**
  * Resume a (possibly in-flight) job over WS. The server replays all events
  * from `from_seq`, so subscribing after completion is safe.
@@ -79,7 +52,7 @@ export async function streamJob(jobId: string, h: JobStreamHandlers): Promise<()
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${proto}//${location.host}/api/ws-delivery`, `luker-ws-ticket.${ticket}`);
     let acc = '';
-    let pending = '';
+    const decoder = new GenerateStreamDecoder();
     ws.onopen = () => ws.send(JSON.stringify({ type: 'resume', request_id: jobId, from_seq: 1 }));
     ws.onmessage = (ev) => {
         let frame: { type?: string; data?: string; message?: string; ts?: number };
@@ -92,19 +65,11 @@ export async function streamJob(jobId: string, h: JobStreamHandlers): Promise<()
             return;
         }
         if (frame.type === 'chunk' && frame.data) {
-            pending += b64decode(String(frame.data));
-            const cut = pending.lastIndexOf('\n\n');
-            if (cut < 0) return;
-            const complete = pending.slice(0, cut + 2);
-            pending = pending.slice(cut + 2);
-            const delta = extractDelta(complete);
+            const delta = decoder.push(String(frame.data));
             if (delta) { acc += delta; h.onDelta(acc, delta); }
         } else if (frame.type === 'end') {
-            if (pending.trim()) {
-                try { acc += extractDelta(pending); } catch { /* malformed tail */ }
-                if (acc) h.onDelta(acc, '');
-                pending = '';
-            }
+            const tailDelta = decoder.finish();
+            if (tailDelta) { acc += tailDelta; h.onDelta(acc, tailDelta); }
             h.onEnd?.(); ws.close();
         } else if (frame.type === 'error') {
             h.onError?.(frame.message ?? 'job error'); ws.close();
