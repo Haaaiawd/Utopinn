@@ -1110,6 +1110,7 @@ function ProfileEditor({ profile, secrets, done }: {
     const [probeRes, setProbeRes] = useState<ConnectionTestResponse | null>(null);
     const [busy, setBusy] = useState(false);
     const [probing, setProbing] = useState(false);
+    const [saveError, setSaveError] = useState<string | null>(null);
 
     const pool = PROFILE_SECRET_POOL[format];
     const presets = PROFILE_PRESETS[format];
@@ -1168,6 +1169,7 @@ function ProfileEditor({ profile, secrets, done }: {
     const save = () => {
         if (busy || !canSave) return;
         setBusy(true);
+        setSaveError(null);
         void (async () => {
             /* 新 key 先落 secrets 池拿 id —— profile 只存引用不存值。
                activate:false:不抢池 active 槽 —— active 是别档/旧路的
@@ -1185,13 +1187,18 @@ function ProfileEditor({ profile, secrets, done }: {
             secrets.reload();
             await s.refreshConnection();
             done();
-        })().catch((e) => s.hint(`${t('stage.patch.failed')}: ${e instanceof Error ? e.message : String(e)}`, true))
+        })().catch((e) => {
+            const msg = `${t('stage.patch.failed')}: ${e instanceof Error ? e.message : String(e)}`;
+            setSaveError(msg);
+            s.hint(msg, true);
+        })
             .finally(() => setBusy(false));
     };
 
     return (
-        <div className="space-y-4">
-            <div className="inset-group">
+        <div className="flex min-h-0 flex-1 flex-col">
+            <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+                <div className="inset-group">
                 {/* 头:返回 + 名(就地当标题)。 */}
                 <div className="inset-row">
                     <button type="button" className="ghost-btn h-7 w-7 shrink-0" disabled={busy} title={t('stage.edit.cancel')} onClick={done}>
@@ -1383,15 +1390,24 @@ function ProfileEditor({ profile, secrets, done }: {
                     </button>
                 </div>
             </div>
-            <button
-                type="button"
-                className="h-9 w-full rounded-xl text-[12.5px] font-medium transition-opacity"
-                style={{ background: 'var(--primary-bg)', color: 'var(--primary-fg)', opacity: busy || !canSave ? 0.5 : 1 }}
-                disabled={busy || !canSave}
-                onClick={save}
-            >
-                {t('st.secrets.save')}
-            </button>
+            </div>
+            <div className="shrink-0 space-y-2 border-t border-[color:var(--border-hairline)] bg-[color:var(--bg-workbench)] pb-1 pt-3">
+                {saveError && (
+                    <div data-profile-save-error role="alert" className="break-words rounded-lg border px-2.5 py-2 text-[11px] leading-4" style={{ borderColor: 'var(--status-danger)', color: 'var(--status-danger)', background: 'var(--bg-canvas)' }}>
+                        {saveError}
+                    </div>
+                )}
+                <button
+                    type="button"
+                    data-profile-save
+                    className="h-9 w-full rounded-xl text-[12.5px] font-medium transition-opacity"
+                    style={{ background: 'var(--primary-bg)', color: 'var(--primary-fg)', opacity: busy || !canSave ? 0.5 : 1 }}
+                    disabled={busy || !canSave}
+                    onClick={save}
+                >
+                    {t('st.conn.confirmSave')}
+                </button>
+            </div>
         </div>
     );
 }
@@ -1866,7 +1882,7 @@ function SettingsSheet() {
                         <span className="heading-tight text-[13.5px] font-semibold text-[color:var(--fg-primary)]">{t(`st.${s.settingsTab}`)}</span>
                         <button className="ghost-btn h-7 w-7" onClick={s.closeSettings}><Icon name="x" size={15} /></button>
                     </div>
-                    <div className="flex-1 select-text overflow-y-auto p-5">
+                    <div className="flex min-h-0 flex-1 select-text flex-col overflow-y-auto p-5">
                         <SettingsTabContent />
                     </div>
                 </div>
@@ -1910,7 +1926,7 @@ function MobileSettingsSheet() {
                     );
                 })}
             </div>
-            <div className="flex-1 select-text overflow-y-auto p-4">
+            <div className="flex min-h-0 flex-1 select-text flex-col overflow-y-auto p-4">
                 <SettingsTabContent />
             </div>
         </div>

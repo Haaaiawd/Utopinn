@@ -502,7 +502,7 @@ const zh: Record<string, string> = {
     'st.conn.aiStudioQuotaHint': 'AI Studio 免费层 RPM/RPD 按 Google project 计;同项目多 Key 不叠加额度。本期不含 fallback/冷却。',
     'st.conn.modelsLabel': '可用模型(勾选要用的)', 'st.conn.staleModels': '旧清单',
     'st.conn.manualLabel': '手填模型', 'st.conn.manualPh': '模型 id,回车加入',
-    'st.conn.disableLabel': '停用此配置(不进派发与选择器)',
+    'st.conn.disableLabel': '停用此配置(不进派发与选择器)', 'st.conn.confirmSave': '确认并保存',
     'st.conn.defaultBadge': '默认', 'st.conn.disabledBadge': '已停用',
 };
 
@@ -1007,7 +1007,7 @@ const en: Record<string, string> = {
     'st.conn.aiStudioQuotaHint': 'AI Studio free-tier RPM/RPD are counted per Google project; multiple keys in one project do not add quota. Fallback/cooldown are not included in this PR.',
     'st.conn.modelsLabel': 'Available models (check to enable)', 'st.conn.staleModels': 'stale list',
     'st.conn.manualLabel': 'Manual models', 'st.conn.manualPh': 'Model id, Enter to add',
-    'st.conn.disableLabel': 'Disable this profile (excluded from dispatch & picker)',
+    'st.conn.disableLabel': 'Disable this profile (excluded from dispatch & picker)', 'st.conn.confirmSave': 'Confirm & save',
     'st.conn.defaultBadge': 'default', 'st.conn.disabledBadge': 'disabled',
 };
 
