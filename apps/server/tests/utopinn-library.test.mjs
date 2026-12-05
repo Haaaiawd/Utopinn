@@ -677,6 +677,36 @@ test('PATCH /settings — allowlist shallow-merge only', async () => {
     assert.deepEqual(wiGlobal.body.settings.world_info_settings.world_info.globalSelect, ['GlobalBook']);
     assert.deepEqual(wiGlobal.body.settings.world_info_settings.world_info.charLore, [{ name: 'Alice', extraBooks: ['GlobalBook'] }]);
 
+    // PR#93 review: oai_settings.connection is also an accumulating nested slot.
+    // The web model picker patches only connection.activeModel; that narrow write
+    // must not delete user-ordered fallbackChains, while an explicit empty array
+    // remains a real clear operation.
+    const chain = {
+        id: 'chain-merge', name: 'Merge chain', enabled: true,
+        entries: [
+            { profileId: 'pa', modelId: 'model-a', enabled: true },
+            { profileId: 'pb', modelId: 'model-b', enabled: true },
+        ],
+    };
+    const seedConn = await api('/api/utopinn/settings', {
+        method: 'PATCH',
+        body: { oai_settings: { connection: { activeModel: { profileId: 'pa', modelId: 'model-a' }, fallbackChains: [chain] } } },
+    });
+    assert.equal(seedConn.status, 200);
+    const switchModel = await api('/api/utopinn/settings', {
+        method: 'PATCH',
+        body: { oai_settings: { connection: { activeModel: { profileId: 'pb', modelId: 'model-b' } } } },
+    });
+    assert.equal(switchModel.status, 200);
+    assert.deepEqual(switchModel.body.settings.oai_settings.connection.activeModel, { profileId: 'pb', modelId: 'model-b' });
+    assert.deepEqual(switchModel.body.settings.oai_settings.connection.fallbackChains, [chain], 'model picker patch must preserve fallback chains');
+    const clearChains = await api('/api/utopinn/settings', {
+        method: 'PATCH',
+        body: { oai_settings: { connection: { activeModel: { profileId: 'pb', modelId: 'model-b' }, fallbackChains: [] } } },
+    });
+    assert.equal(clearChains.status, 200);
+    assert.deepEqual(clearChains.body.settings.oai_settings.connection.fallbackChains, [], 'explicit empty array still clears fallback chains');
+
     const rejected = await api('/api/utopinn/settings', {
         method: 'PATCH', body: { world_info: { charLore: [] } },
     });

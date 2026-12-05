@@ -11,11 +11,13 @@
  * the persist/ack/writeBack funnel.
  */
 import { randomUUID } from 'node:crypto';
+import yaml from 'yaml';
 import {
     createGenerationJob,
     appendGenerationEvent,
     accumulateChunkTextIntoJob,
     completeGenerationJobFromText,
+    completeGenerationJobWithoutPersistableText,
     failGenerationJob,
     attachJobToRequest,
     notifyJobTextProgress,
@@ -119,6 +121,75 @@ function payloadHasVisibleContent(payload, source) {
     return false;
 }
 
+
+/**
+ * Tool/function-call protocol output is usable upstream output even when it
+ * contains no chat-persistable text. Keep this distinct from visibility:
+ * visible reasoning proves bytes reached the client, while this bit proves
+ * the provider returned a meaningful non-text protocol result.
+ */
+function payloadHasUsableProtocolOutput(payload) {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+    for (const choice of Array.isArray(payload.choices) ? payload.choices : []) {
+        for (const part of [choice?.message, choice?.delta]) {
+            if (!part || typeof part !== 'object') continue;
+            if (Array.isArray(part.tool_calls) && part.tool_calls.length > 0) return true;
+            if (part.function_call && typeof part.function_call === 'object') return true;
+        }
+    }
+    for (const block of Array.isArray(payload.content) ? payload.content : []) {
+        if (block && typeof block === 'object' && (block.type === 'tool_use' || block.type === 'server_tool_use')) return true;
+    }
+    if (payload.content_block && typeof payload.content_block === 'object'
+        && (payload.content_block.type === 'tool_use' || payload.content_block.type === 'server_tool_use')) return true;
+    for (const candidate of Array.isArray(payload.candidates) ? payload.candidates : []) {
+        for (const part of candidate?.content?.parts ?? []) {
+            if (part && typeof part === 'object' && (part.functionCall || part.function_call)) return true;
+        }
+    }
+    for (const item of Array.isArray(payload.output) ? payload.output : []) {
+        const type = String(item?.type || '');
+        if (/function_call|tool_call|tool_use/.test(type)) return true;
+    }
+    const type = String(payload.type || '');
+    if (/function_call|tool_call/.test(type) && (payload.item || payload.arguments || payload.name)) return true;
+    return false;
+}
+
+function providerErrorType(payload) {
+    const error = payload?.error;
+    const raw = typeof error === 'string'
+        ? error
+        : (error && typeof error === 'object' ? (error.type ?? error.code ?? error.error_type) : null);
+    return String(raw ?? payload?.error_type ?? payload?.errorType ?? '').trim().slice(0, 120);
+}
+
+function extractProviderStreamError(payload) {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+    if (!payload.error && payload.type !== 'error') return null;
+    if (!payload.error && payload.type === 'error') return { type: providerErrorType(payload) || 'error' };
+    if (payload.type && payload.type !== 'error' && !payload.error) return null;
+    return { type: providerErrorType(payload) || 'error' };
+}
+
+function classifyProviderStreamErrorType(type) {
+    const normalized = String(type || '').toLowerCase();
+    if (/rate_limit|quota|too_many/.test(normalized)) return 'rate_limit';
+    if (/authentication|permission|forbidden|unauthorized|auth/.test(normalized)) return 'auth';
+    if (/not_found/.test(normalized)) return 'not_found';
+    if (/invalid|bad_request|request_too_large/.test(normalized)) return 'invalid_request';
+    return 'server_error';
+}
+
+function createProviderStreamError(errorInfo) {
+    const type = String(errorInfo?.type || 'error').replace(/\s+/g, '_').slice(0, 120);
+    const err = new Error(`Upstream provider stream error: ${type}`);
+    err.code = 'upstream_stream_error';
+    err.errorClass = classifyProviderStreamErrorType(type);
+    err.upstreamStatus = null;
+    return err;
+}
+
 const SAFETY_FINISH_RE = /(?:^|[_\s-])(safety|content_filter|blocklist|prohibited_content|spii|self_harm|sexual|hate|harassment|dangerous|civic_integrity|violence)(?:$|[_\s-])/i;
 
 function walkForSafety(value, depth = 0) {
@@ -129,6 +200,9 @@ function walkForSafety(value, depth = 0) {
         const lowerKey = key.toLowerCase();
         if ((lowerKey === 'finish_reason' || lowerKey === 'finishreason' || lowerKey === 'blockreason') && typeof child === 'string') {
             if (SAFETY_FINISH_RE.test(child) || child.toUpperCase() === 'SAFETY') return true;
+        }
+        if ((lowerKey === 'stop_reason' || lowerKey === 'stopreason') && typeof child === 'string') {
+            if (child.toLowerCase() === 'refusal') return true;
         }
         if (lowerKey === 'refusal' && nonEmptyString(child)) return true;
         if (lowerKey === 'type' && typeof child === 'string' && /moderation|content_filter|safety/i.test(child)) return true;
@@ -161,7 +235,7 @@ function createMalformedResponseError() {
 
 function createPayloadClassifier({ isStream, source, isErrorUpstream }) {
     let buffer = '';
-    const state = { visible: false, safety: false, malformed: false, sawPayload: false };
+    const state = { visible: false, safety: false, malformed: false, sawPayload: false, providerError: null, usableProtocolOutput: false };
 
     const inspectPayloadText = (payloadText) => {
         if (!payloadText || payloadText === '[DONE]') return;
@@ -170,6 +244,9 @@ function createPayloadClassifier({ isStream, source, isErrorUpstream }) {
         try { payload = JSON.parse(payloadText); } catch { payload = null; }
         if (!payload || typeof payload !== 'object') return;
         if (payloadHasSafetyRefusal(payload)) state.safety = true;
+        const providerError = extractProviderStreamError(payload);
+        if (providerError) state.providerError = providerError;
+        if (payloadHasUsableProtocolOutput(payload)) state.usableProtocolOutput = true;
         if (!isErrorUpstream() && payloadHasVisibleContent(payload, source)) state.visible = true;
     };
 
@@ -213,6 +290,9 @@ function createPayloadClassifier({ isStream, source, isErrorUpstream }) {
                         const payload = JSON.parse(trimmed);
                         state.sawPayload = true;
                         if (payloadHasSafetyRefusal(payload)) state.safety = true;
+                        const providerError = extractProviderStreamError(payload);
+                        if (providerError) state.providerError = providerError;
+                        if (payloadHasUsableProtocolOutput(payload)) state.usableProtocolOutput = true;
                         if (!isErrorUpstream() && payloadHasVisibleContent(payload, source)) state.visible = true;
                     } catch { /* partial JSON; finish() decides malformedness */ }
                 }
@@ -229,6 +309,9 @@ function createPayloadClassifier({ isStream, source, isErrorUpstream }) {
                         const payload = JSON.parse(trimmed);
                         state.sawPayload = true;
                         if (payloadHasSafetyRefusal(payload)) state.safety = true;
+                        const providerError = extractProviderStreamError(payload);
+                        if (providerError) state.providerError = providerError;
+                        if (payloadHasUsableProtocolOutput(payload)) state.usableProtocolOutput = true;
                         if (!isErrorUpstream() && payloadHasVisibleContent(payload, source)) state.visible = true;
                     } catch {
                         if (!state.sawPayload) state.malformed = true;
@@ -289,11 +372,74 @@ function createInspectionCollector(isStream) {
     };
 }
 
+const AUTH_HEADER_KEY_PART_RE = /(authorization|api[-_]?key|apikey|token|secret|password|cookie)/i;
+
+function filterAuthenticationHeaders(headers) {
+    if (!headers || typeof headers !== 'object' || Array.isArray(headers)) return { value: headers, removed: false };
+    const kept = {};
+    let removed = false;
+    for (const [key, value] of Object.entries(headers)) {
+        if (AUTH_HEADER_KEY_PART_RE.test(String(key))) {
+            removed = true;
+            continue;
+        }
+        kept[key] = value;
+    }
+    return { value: kept, removed };
+}
+
+/**
+ * custom_include_headers is a per-connection escape hatch, not chain-global
+ * credential state. When a chain crosses to another profile, authentication-
+ * shaped headers from the primary connection must not be forwarded to that
+ * provider; the fallback profile's own secret_id remains its credential.
+ * Non-authentication headers (tracing, beta flags, organization metadata)
+ * are preserved. The wire format stays the original YAML string shape.
+ */
+function stripCrossProfileAuthenticationHeaders(value) {
+    if (!value) return value;
+    let parsed = null;
+    if (typeof value === 'string') {
+        try { parsed = yaml.parse(value); } catch { return value; }
+    } else if (typeof value === 'object') {
+        parsed = value;
+    }
+    if (!parsed || typeof parsed !== 'object') return value;
+
+    let changed = false;
+    let filtered = parsed;
+    if (Array.isArray(parsed)) {
+        filtered = [];
+        for (const item of parsed) {
+            if (!item || typeof item !== 'object' || Array.isArray(item)) {
+                filtered.push(item);
+                continue;
+            }
+            const result = filterAuthenticationHeaders(item);
+            changed = changed || result.removed;
+            if (Object.keys(result.value).length > 0) filtered.push(result.value);
+        }
+    } else {
+        const result = filterAuthenticationHeaders(parsed);
+        changed = result.removed;
+        filtered = result.value;
+    }
+    if (!changed) return value;
+    if (typeof value !== 'string') return filtered;
+    if ((Array.isArray(filtered) && filtered.length === 0)
+        || (!Array.isArray(filtered) && Object.keys(filtered).length === 0)) return '';
+    return yaml.stringify(filtered);
+}
+
 function buildCandidateBody(templateBody, candidate) {
     const body = clonePlain(templateBody);
     Object.assign(body, candidate.bodyOverrides || {});
     body.model = candidate.modelId || body.model || null;
     body.profile_id = candidate.profileId;
+    const primaryProfileId = String(templateBody?.profile_id || '');
+    if (primaryProfileId && candidate?.profileId && candidate.profileId !== primaryProfileId) {
+        body.custom_include_headers = stripCrossProfileAuthenticationHeaders(body.custom_include_headers);
+    }
     return body;
 }
 
@@ -429,7 +575,17 @@ async function executeFailoverAttempt({
     };
 
     const isStream = Boolean(attemptBody.stream || attemptBody.streaming);
-    const source = job?.requestMeta?.api || '';
+    const source = String(attemptBody.chat_completion_source || attemptBody.api_type || attemptBody.api || job?.requestMeta?.api || '');
+    // Chains may cross protocols. Each live attempt re-points job bookkeeping
+    // at the candidate actually on the wire so public text extraction and any
+    // persisted reply metadata describe the winning candidate, not the primary.
+    job.requestMeta = {
+        ...(job.requestMeta || {}),
+        api: source,
+        model: String(attemptBody.model || ''),
+        profileId: String(candidate.profileId || ''),
+        profileName: String(candidate.profileName || ''),
+    };
     const textJob = { text: '', _sseBuffer: '', requestMeta: job.requestMeta };
     const collector = createInspectionCollector(isStream);
     const bufferedEvents = [];
@@ -455,6 +611,12 @@ async function executeFailoverAttempt({
     };
 
     const publishBufferedThroughFirstVisible = (event, visibleNow) => {
+        if (event?.kind === 'end') {
+            // Provider end is only a transport hint. It becomes public only
+            // after classification finalizes the attempt as successful.
+            bufferedEvents.push(event);
+            return;
+        }
         if (!isStream) {
             bufferedEvents.push(event);
             return;
@@ -590,7 +752,9 @@ async function executeFailoverAttempt({
             failure = normalizeDispatchError(createSafetyRefusalError());
         } else if (Number(upstreamStatus) >= 400) {
             failure = normalizeDispatchError(createObservedUpstreamStatusError(upstreamStatus));
-        } else if (!textJob.text) {
+        } else if (classifier.state.providerError) {
+            failure = normalizeDispatchError(createProviderStreamError(classifier.state.providerError));
+        } else if (!textJob.text && !classifier.state.usableProtocolOutput) {
             failure = !isStream && classifier.state.malformed
                 ? normalizeDispatchError(createMalformedResponseError())
                 : normalizeDispatchError(createEmptyGenerationOutputError());
@@ -635,6 +799,7 @@ async function executeFailoverAttempt({
         attemptRequest,
         ctx,
         upstreamStatus,
+        usableProtocolOutput: classifier.state.usableProtocolOutput === true,
     };
 }
 
@@ -752,14 +917,23 @@ export async function runLukerFailoverDispatch(request, response, { endpoint, se
                 onCloseHandlers,
             });
             if (result.ok) {
-                // Successful atomic/non-stream attempts still have their entire
-                // event sequence buffered. Streaming attempts may also have a
-                // terminal end buffered in the unusual case where visible content
-                // detection lagged; replay only what was not already public.
-                while (result.bufferedEvents.length) publishEvent(result.bufferedEvents.shift());
+                // Replay only non-terminal buffered events. Provider end stays
+                // private until after success classification, completion
+                // bookkeeping, and the success trailer; then exactly one public
+                // terminal end is published.
+                while (result.bufferedEvents.length) {
+                    const event = result.bufferedEvents.shift();
+                    if (event?.kind !== 'end') publishEvent(event);
+                }
                 job.text = job.text || result.text;
+                const protocolOnly = !job.text && result.usableProtocolOutput === true;
                 try {
-                    await completeGenerationJobFromText(request, job, job.text || result.text, candidate.modelId || request.body?.model || '');
+                    if (protocolOnly) {
+                        job.protocolOutputOnly = true;
+                        completeGenerationJobWithoutPersistableText(job);
+                    } else {
+                        await completeGenerationJobFromText(request, job, job.text || result.text, candidate.modelId || request.body?.model || '');
+                    }
                 } catch { /* generation-job best-effort; never crash background */ }
                 if (request.body?.stream || request.body?.streaming) {
                     try {
@@ -770,9 +944,10 @@ export async function runLukerFailoverDispatch(request, response, { endpoint, se
                                 status: job.status,
                             },
                         });
-                        result.ctx.emit.trailer(new TextEncoder().encode(`data: ${trailer}\n\n`));
+                        publishEvent({ kind: 'chunk', data: new TextEncoder().encode(`data: ${trailer}\n\n`) });
                     } catch { /* best-effort */ }
                 }
+                publishEvent({ kind: 'end', data: null });
                 job.failover.status = 'succeeded';
                 job.failover.selectedAttemptIndex = index;
                 job.failover.selectedProfileId = candidate.profileId;

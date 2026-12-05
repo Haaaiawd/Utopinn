@@ -64,6 +64,21 @@ test('parseSseDeltaLine: Gemini native text/thought parts, metadata frames stay 
         null);
 });
 
+test('parseSseDeltaLine: Anthropic native text/thinking frames', () => {
+    assert.deepEqual(
+        parseSseDeltaLine('data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"cla"}}'),
+        { delta: 'cla', reasoning: '' });
+    assert.deepEqual(
+        parseSseDeltaLine('data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"inner"}}'),
+        { delta: '', reasoning: 'inner' });
+    assert.deepEqual(
+        parseSseDeltaLine('data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"start"}}'),
+        { delta: 'start', reasoning: '' });
+    assert.equal(
+        parseSseDeltaLine('data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}'),
+        null);
+});
+
 test('SseDeltaDecoder: byte-split chunks accumulate correctly + flush tail', () => {
     const d = new SseDeltaDecoder();
     // split mid-line: 'data: {"cho' + 'ices":...'

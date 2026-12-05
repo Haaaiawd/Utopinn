@@ -247,34 +247,39 @@ export async function runTriggerGeneration({
         // ack 先行:job → completed + 宽限计时器摘除;persist 失败再把
         // job 显式翻 failed(诚实台账,不装 completed)。
         acknowledgeGenerationJobsForRequest(request, [jobId]);
+        const protocolOnly = job.protocolOutputOnly === true && !String(job.text ?? '');
         let persisted = false;
-        try {
-            persisted = await persistJobReplyText(job, job.text, job.id, job.modelName);
-        } catch (persistError) {
-            job.persisted = false;
-            job.status = 'failed';
-            job.error = String(persistError?.message ?? persistError ?? 'persist failed').slice(0, 400);
-            job.updatedAt = Date.now();
-            job.finishedAt = Date.now();
-            await emitTh(thCtx, 'generation_stopped', [String(job.error).slice(0, 300)]);
-            throw new Error('trigger generation persist failed: ' + job.error);
-        }
-        job.persisted = Boolean(persisted);
-        if (!persisted) {
-            job.status = 'failed';
-            job.error = 'Generation could not be persisted on server.';
-            job.updatedAt = Date.now();
-            job.finishedAt = Date.now();
-            await emitTh(thCtx, 'generation_stopped', [job.error]);
-            throw new Error(job.error);
+        if (!protocolOnly) {
+            try {
+                persisted = await persistJobReplyText(job, job.text, job.id, job.modelName);
+            } catch (persistError) {
+                job.persisted = false;
+                job.status = 'failed';
+                job.error = String(persistError?.message ?? persistError ?? 'persist failed').slice(0, 400);
+                job.updatedAt = Date.now();
+                job.finishedAt = Date.now();
+                await emitTh(thCtx, 'generation_stopped', [String(job.error).slice(0, 300)]);
+                throw new Error('trigger generation persist failed: ' + job.error);
+            }
+            job.persisted = Boolean(persisted);
+            if (!persisted) {
+                job.status = 'failed';
+                job.error = 'Generation could not be persisted on server.';
+                job.updatedAt = Date.now();
+                job.finishedAt = Date.now();
+                await emitTh(thCtx, 'generation_stopped', [job.error]);
+                throw new Error(job.error);
+            }
         }
 
         // 楼层同步(env macro.chat 活数组 = 上游 chat[] 同语义):
         //   normal → 新楼入尾;swipe → 末楼整栋刷(swipe_id/swipes/mes)。
-        const doc = await getChatRepo().get(handle, charDir, chatName).catch(() => null);
+        // protocol-only(tool_calls 等无聊天正文)成功没有应落楼层,跳过持久化
+        // 与楼层同步,绝不能补一条空白 assistant floor。
+        const doc = persisted ? await getChatRepo().get(handle, charDir, chatName).catch(() => null) : null;
         const body = Array.isArray(doc?.body) ? doc.body : null;
         let floorIndex = null;
-        if (body?.length) {
+        if (persisted && body?.length) {
             floorIndex = body.length - 1;
             if (type === 'swipe') {
                 if (Array.isArray(chat) && floorIndex < chat.length) {
@@ -295,9 +300,9 @@ export async function runTriggerGeneration({
             lvl: 'info', kind: 'generate', code: 'trigger_terminal',
             msg: 'trigger gen ' + charDir + '/' + chatName + ' ' + job.status + ' ' + text.length + 'ch floor=' + (floorIndex ?? '-'),
             ctx: { charDir, chatId: chatName, verb: type, diagId },
-            data: { jobId, floorIndex, persisted: true },
+            data: { jobId, floorIndex, persisted },
         });
-        return { jobId, status: String(job.status), text, floorIndex, persisted: true, diagId };
+        return { jobId, status: String(job.status), text, floorIndex, persisted, diagId };
     } catch (error) {
         diagEmit({
             lvl: 'warn', kind: 'generate', code: 'trigger_terminal',

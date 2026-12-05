@@ -523,3 +523,190 @@ test('when every candidate fails the final surfaced classification is the last r
     assert.equal(eventsOfKind(job, 'error').length, 1, 'discarded attempt errors do not enter job events');
     assert.equal(eventsOfKind(job, 'end').length, 0);
 });
+
+test('mixed OpenAI→Claude streaming failover uses the winning candidate protocol for public text and reply metadata', async () => {
+    const requestId = `fo-mixed-claude-${process.pid}-${Date.now()}`;
+    const pa = profile('pa', 'model-a');
+    const pb = profile('pb', 'model-b', { format: 'anthropic' });
+    const oai = oaiWithChain(chain([entry('pa', 'model-a'), entry('pb', 'model-b')]), [pa, pb]);
+    const claudeFrame = (payload) => sse(payload);
+    const { req, job } = await runFailoverCase({
+        requestId,
+        oai,
+        dispatchImpl: async (ctx) => {
+            if (ctx.body.profile_id === 'pa') {
+                ctx.emit.head({ status: 429, headers: {} });
+                ctx.emit.error(createUpstreamHttpError({ providerName: 'MockA', status: 429, bodyText: '{"error":"rate limited"}' }));
+                return;
+            }
+            ctx.emit.head({ status: 200, headers: { 'content-type': 'text/event-stream' } });
+            ctx.emit.chunk(claudeFrame({ type: 'message_start', message: { id: 'msg_mock', role: 'assistant' } }));
+            ctx.emit.chunk(claudeFrame({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }));
+            ctx.emit.chunk(claudeFrame({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Claude fallback answer' } }));
+            ctx.emit.chunk(claudeFrame({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 7 } }));
+            ctx.emit.chunk(claudeFrame({ type: 'message_stop' }));
+            ctx.emit.end();
+        },
+    });
+
+    assert.equal(job.status, 'awaiting_ack', JSON.stringify({ error: job.error, events: job.events }));
+    assert.equal(job.text, 'Claude fallback answer');
+    assert.equal(job.requestMeta.api, 'claude', 'persisted reply metadata must use the winning candidate source, not the discarded primary');
+    assert.equal(job.requestMeta.profileId, 'pb');
+    assert.equal(job.modelName, 'model-b');
+    assert.equal(job.attempts.length, 2);
+    assert.equal(job.attempts[1].protocol, 'claude');
+    assert.match(chunkText(job), /text_delta/);
+    cleanupSuccessJob(req, job);
+});
+
+test('post-content content_filter publishes error without a preceding success end', async () => {
+    const requestId = `fo-filter-end-order-${process.pid}-${Date.now()}`;
+    const oai = oaiWithChain(chain([entry('pa', 'model-a'), entry('pb', 'model-b')]));
+    const calls = [];
+    const { job } = await runFailoverCase({
+        requestId,
+        oai,
+        dispatchImpl: async (ctx) => {
+            calls.push(ctx.body.profile_id);
+            ctx.emit.head({ status: 200, headers: {} });
+            if (ctx.body.profile_id === 'pa') {
+                ctx.emit.chunk(sse(delta('partial before filter')));
+                ctx.emit.chunk(sse({ choices: [{ delta: {}, finish_reason: 'content_filter' }] }));
+                ctx.emit.end();
+                return;
+            }
+            ctx.emit.chunk(sse(delta('must not recover safety')));
+            ctx.emit.end();
+        },
+    });
+
+    assert.equal(job.status, 'failed');
+    assert.equal(job.errorClass, 'safety');
+    assert.deepEqual(calls, ['pa'], 'safety/content_filter is terminal and never failovers');
+    const kinds = (job.events ?? []).map(entry => entry?.data?.kind);
+    assert.equal(kinds.filter(kind => kind === 'error').length, 1);
+    assert.equal(kinds.includes('end'), false, 'filtered streams must never publish a success end before the terminal error');
+    assert.equal(job.text, 'partial before filter');
+});
+
+test('native Claude message_delta stop_reason refusal is safety and stops the chain', async () => {
+    const requestId = `fo-claude-refusal-${process.pid}-${Date.now()}`;
+    const pa = profile('pa', 'model-a', { format: 'anthropic' });
+    const pb = profile('pb', 'model-b');
+    const oai = oaiWithChain(chain([entry('pa', 'model-a'), entry('pb', 'model-b')]), [pa, pb]);
+    const calls = [];
+    const { job } = await runFailoverCase({
+        requestId,
+        oai,
+        dispatchImpl: async (ctx) => {
+            calls.push(ctx.body.profile_id);
+            ctx.emit.head({ status: 200, headers: { 'content-type': 'text/event-stream' } });
+            if (ctx.body.profile_id === 'pa') {
+                ctx.emit.chunk(sse({ type: 'message_start', message: { id: 'msg_refusal', role: 'assistant' } }));
+                ctx.emit.chunk(sse({ type: 'message_delta', delta: { stop_reason: 'refusal', stop_sequence: null }, usage: { output_tokens: 1 } }));
+                ctx.emit.chunk(sse({ type: 'message_stop' }));
+                ctx.emit.end();
+                return;
+            }
+            ctx.emit.chunk(sse(delta('must not recover refusal')));
+            ctx.emit.end();
+        },
+    });
+
+    assert.equal(job.status, 'failed');
+    assert.equal(job.errorClass, 'safety');
+    assert.deepEqual(calls, ['pa'], 'native Claude refusal must not be mistaken for empty retryable output');
+    assert.equal(job.attempts.length, 1);
+    assert.equal(job.attempts[0].errorClass, 'safety');
+});
+
+test('HTTP-200 SSE provider error before content is classified as upstream failure and may failover', async () => {
+    const requestId = `fo-provider-error-pre-${process.pid}-${Date.now()}`;
+    const oai = oaiWithChain(chain([entry('pa', 'model-a'), entry('pb', 'model-b')]));
+    const calls = [];
+    const { req, job } = await runFailoverCase({
+        requestId,
+        oai,
+        dispatchImpl: async (ctx) => {
+            calls.push(ctx.body.profile_id);
+            ctx.emit.head({ status: 200, headers: { 'content-type': 'text/event-stream' } });
+            if (ctx.body.profile_id === 'pa') {
+                ctx.emit.chunk(sse({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }));
+                ctx.emit.end();
+                return;
+            }
+            ctx.emit.chunk(sse(delta('recovered after provider error')));
+            ctx.emit.end();
+        },
+    });
+
+    assert.equal(job.status, 'awaiting_ack');
+    assert.equal(job.text, 'recovered after provider error');
+    assert.deepEqual(calls, ['pa', 'pb']);
+    assert.equal(job.attempts[0].errorClass, 'server_error', 'provider error envelope must not degrade to empty_output');
+    assert.equal(job.attempts[0].retryable, true);
+    assert.equal(eventsOfKind(job, 'error').length, 0);
+    cleanupSuccessJob(req, job);
+});
+
+test('HTTP-200 SSE provider error after visible content is terminal failure and never switches model', async () => {
+    const requestId = `fo-provider-error-post-${process.pid}-${Date.now()}`;
+    const oai = oaiWithChain(chain([entry('pa', 'model-a'), entry('pb', 'model-b')]));
+    const calls = [];
+    const { job } = await runFailoverCase({
+        requestId,
+        oai,
+        dispatchImpl: async (ctx) => {
+            calls.push(ctx.body.profile_id);
+            ctx.emit.head({ status: 200, headers: { 'content-type': 'text/event-stream' } });
+            if (ctx.body.profile_id === 'pa') {
+                ctx.emit.chunk(sse(delta('partial before provider error')));
+                ctx.emit.chunk(sse({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }));
+                ctx.emit.end();
+                return;
+            }
+            ctx.emit.chunk(sse(delta('must not switch after visible content')));
+            ctx.emit.end();
+        },
+    });
+
+    assert.equal(job.status, 'failed');
+    assert.equal(job.errorClass, 'server_error');
+    assert.equal(job.text, 'partial before provider error');
+    assert.deepEqual(calls, ['pa']);
+    const kinds = (job.events ?? []).map(entry => entry?.data?.kind);
+    assert.equal(kinds.filter(kind => kind === 'error').length, 1);
+    assert.equal(kinds.includes('end'), false, 'failed post-content streams must not expose a success end');
+});
+
+test('fallback candidate does not inherit primary provider authentication headers', async () => {
+    const requestId = `fo-header-boundary-${process.pid}-${Date.now()}`;
+    const oai = oaiWithChain(chain([entry('pa', 'model-a'), entry('pb', 'model-b')]));
+    oai.custom_include_headers = 'Authorization: Bearer primary-token\nX-Trace: keep-me';
+    const seen = new Map();
+    const { req, job } = await runFailoverCase({
+        requestId,
+        oai,
+        dispatchImpl: async (ctx) => {
+            seen.set(ctx.body.profile_id, {
+                headers: ctx.body.custom_include_headers,
+                secretId: ctx.body.secret_id,
+            });
+            ctx.emit.head({ status: ctx.body.profile_id === 'pa' ? 429 : 200, headers: {} });
+            if (ctx.body.profile_id === 'pa') {
+                ctx.emit.error(createUpstreamHttpError({ providerName: 'MockA', status: 429, bodyText: '{"error":"rate limited"}' }));
+                return;
+            }
+            ctx.emit.chunk(sse(delta('header boundary recovered')));
+            ctx.emit.end();
+        },
+    });
+
+    assert.equal(job.status, 'awaiting_ack');
+    assert.match(String(seen.get('pa')?.headers || ''), /primary-token/, 'primary attempt keeps its configured headers');
+    assert.equal(seen.get('pb')?.secretId, 'secret-pb', 'fallback uses its own profile credential slot');
+    assert.doesNotMatch(String(seen.get('pb')?.headers || ''), /primary-token|Authorization/i, 'fallback must not inherit primary authentication');
+    assert.match(String(seen.get('pb')?.headers || ''), /X-Trace:\s*keep-me/, 'non-authentication custom headers may survive');
+    cleanupSuccessJob(req, job);
+});

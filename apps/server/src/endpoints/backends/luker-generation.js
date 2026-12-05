@@ -1441,6 +1441,31 @@ export async function completeGenerationJobFromPayload(request, job, payload, mo
 }
 
 /**
+ * Terminal success for a provider response that is usable protocol output
+ * (for example tool_calls) but contains no persistable chat text. Such a job
+ * must not enter awaiting_ack: the ack/persist recovery path exists to write
+ * a chat floor, and here the correct floor count is zero. The event stream
+ * still carries the original provider response; this transition only records
+ * that generation completed without enabling blank-floor fallback persistence.
+ */
+export function completeGenerationJobWithoutPersistableText(job) {
+    if (!job || ['cancelled', 'failed', 'completed'].includes(String(job.status || ''))) {
+        return false;
+    }
+    job.status = 'completed';
+    job.error = '';
+    job.updatedAt = Date.now();
+    job.finishedAt = Date.now();
+    job.persisted = false;
+    job.persistenceInFlight = false;
+    job.abortController = null;
+    clearGenerationJobPersistenceTimer(job);
+    consumeEphemeralScriptInjectsForJob(job);
+    notifyJobStatus(job);
+    return true;
+}
+
+/**
  * Abort a running generation job from the request inspector.
  *
  * Differs from `cancelGenerationJobForRequest` in two ways that matter to the
