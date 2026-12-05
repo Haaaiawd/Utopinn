@@ -366,6 +366,7 @@ export function apply(ctx) {
             errorClass: job.errorClass || null,
             bodySnippet: job.bodySnippet || null,
             attempts: Array.isArray(job.attempts) ? job.attempts : [],
+            failover: job.failover ?? null,
             persisted: Boolean(job.persisted),
             lastSeq: job.lastSeq ?? 0,
             eventCount: Array.isArray(job.events) ? job.events.length : 0,
@@ -811,6 +812,7 @@ export function apply(ctx) {
             return runLukerDispatch(request, response, {
                 endpoint: 'utopinn-generate',
                 select: (b) => selectChatCompletionDispatch(b),
+                fallback: connDispatch.fallback,
             });
         } catch (error) {
             diagEmit({

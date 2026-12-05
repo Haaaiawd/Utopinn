@@ -555,6 +555,7 @@ export function createGenerationJob(request, options) {
         // TASK-044:结构化产出的解析快照({text,name,extra}|null),
         // completeGenerationJobFromText 落定,GET /jobs/:id 透出。
         theater: null,
+        failover: null,
     };
 
     // A recycled job_id (the client re-POSTs the same job_id when it retries a
@@ -571,6 +572,7 @@ export function createGenerationJob(request, options) {
         job.text = '';
         job.attempts = [];
         job.theater = null; // 回收重跑:上一轮结构化快照一并清,防串戏
+        job.failover = null;
     }
 
     clearGenerationJobPersistenceTimer(job);

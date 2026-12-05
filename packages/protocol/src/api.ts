@@ -490,6 +490,40 @@ export interface ConnectionProfileModels {
     lastProbe?: ConnectionProfileLastProbe;
 }
 
+/** PR-4 capability hints. Absent keys mean unknown — the server never silently downgrades protocol features. */
+export interface FallbackChainCapabilities {
+    streaming?: boolean;
+    tools?: boolean;
+    structuredOutput?: boolean;
+    structured_output?: boolean;
+    vision?: boolean;
+    reasoning?: boolean;
+    [key: string]: unknown;
+}
+
+/** One ordered failover candidate. Keys/auth never enter this shape. */
+export interface FallbackChainEntry {
+    id?: string;
+    profileId: string;
+    modelId: string;
+    enabled?: boolean;
+    timeoutMs?: number | null;
+    capabilities?: FallbackChainCapabilities | null;
+    /** PR-5 reserve: additive metadata only in PR-4, no rotation/cooldown behavior. */
+    quotaScope?: string | null;
+    limits?: Record<string, unknown> | null;
+    recovery?: Record<string, unknown> | null;
+    weight?: number;
+}
+
+/** User-level ordered fallback chain; default state is no chains / disabled. */
+export interface FallbackChain {
+    id: string;
+    name?: string;
+    enabled?: boolean;
+    entries: FallbackChainEntry[];
+}
+
 export interface ConnectionProfile {
     /** 'default' 保留给迁移合成的默认档;新增档服务端发 uuid。 */
     id: string;
@@ -501,6 +535,8 @@ export interface ConnectionProfile {
     secretId: string | null;
     models: ConnectionProfileModels;
     disabled?: boolean;
+    /** Optional default fallback chain binding. Absent means this profile keeps strict single-attempt behavior. */
+    fallbackChainId?: string;
 }
 
 /** 生效模型指针 — oai_settings.connection.activeModel。 */
@@ -523,6 +559,7 @@ export interface ConnectionProfileInput {
     secretId?: string | null;
     models?: { checked?: string[]; manual?: string[] };
     disabled?: boolean;
+    fallbackChainId?: string | null;
 }
 
 export interface ConnectionProfilePutResponse extends ConnectionProfilesResponse {

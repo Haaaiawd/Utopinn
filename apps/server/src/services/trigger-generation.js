@@ -216,6 +216,7 @@ export async function runTriggerGeneration({
         await runLukerDispatch(request, response, {
             endpoint: 'utopinn-trigger-generate',
             select: (b) => selectChatCompletionDispatch(b),
+            fallback: connDispatch.fallback,
         });
         if (response.statusCode !== 200) {
             throw new Error('trigger generation dispatch rejected: ' + JSON.stringify(response.body ?? response.statusCode));

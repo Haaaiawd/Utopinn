@@ -4,8 +4,8 @@ import { classifyUpstreamError, normalizeDispatchError } from './upstream-errors
 
 const RETRYABLE_UPSTREAM_STATUSES = new Set([408, 409, 425, 429, 500, 502, 503, 504]);
 const DETERMINISTIC_UPSTREAM_STATUSES = new Set([400, 401, 403, 404, 422]);
-const RETRYABLE_ERROR_CLASSES = new Set(['network', 'timeout', 'rate_limit', 'server_error', 'empty_output']);
-const NON_RETRYABLE_ERROR_CLASSES = new Set(['aborted', 'auth', 'invalid_request', 'not_found']);
+const RETRYABLE_ERROR_CLASSES = new Set(['network', 'timeout', 'rate_limit', 'quota', 'server_error', 'empty_output', 'malformed_response']);
+const NON_RETRYABLE_ERROR_CLASSES = new Set(['aborted', 'auth', 'invalid_request', 'not_found', 'safety']);
 const USAGE_FORBIDDEN_KEY_RE = /(api[-_]?key|access[-_]?token|refresh[-_]?token|authorization|secret|password)/i;
 
 function nonEmptyString(...values) {
