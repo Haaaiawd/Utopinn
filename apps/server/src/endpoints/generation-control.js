@@ -63,7 +63,7 @@ generationControlRouter.post('/:request_id/abort', (req, res) => {
     if (job.abortController) {
         try { job.abortController.abort('client abort'); } catch { /* already aborted */ }
     }
-    failGenerationJob(job, 'aborted by client');
+    failGenerationJob(job, 'aborted by client', { upstreamStatus: null, errorClass: 'aborted' });
     return res.json({ aborted: true });
 });
 

@@ -50,7 +50,7 @@ async function waitForTerminalJob(requestId, handle) {
     return getTaskByRequestId(requestId, handle);
 }
 
-async function runProviderCase(provider, { stream, fetchImpl }) {
+async function runProviderCase(provider, { stream, fetchImpl, extraBody = {} }) {
     sequence += 1;
     const requestId = `upstream-error-${sequence}`;
     const handle = `upstream-error-alice-${sequence}`;
@@ -63,6 +63,7 @@ async function runProviderCase(provider, { stream, fetchImpl }) {
             messages: [{ role: 'user', content: 'mock upstream failure' }],
             stream,
             max_tokens: 32,
+            ...extraBody,
         },
     });
     const res = fakeResponse();
@@ -206,5 +207,42 @@ describe('upstream error semantics end-to-end through runner/job events', () => 
         const entry = getBufferForHandle(handle).find(item => item.id === req.__inspectorId);
         expect(entry).toBeDefined();
         expect(entry.httpStatus).toBe(429);
+    });
+
+    test('OpenAI-compatible fetch AbortError after attempt timeout is canonical timeout before the wire terminal', async () => {
+        const timeoutMs = 30;
+        const { job } = await runProviderCase(PROVIDERS[0], {
+            stream: true,
+            extraBody: {
+                luker_generation: {
+                    timeout_ms: timeoutMs,
+                    persist_target: { kind: 'none' },
+                },
+            },
+            fetchImpl: (_url, init) => new Promise((_resolve, reject) => {
+                init.signal?.addEventListener?.('abort', () => {
+                    const err = new Error('The user aborted a request.');
+                    err.name = 'AbortError';
+                    reject(err);
+                }, { once: true });
+            }),
+        });
+
+        expect(job.status).toBe('failed');
+        expect(job.errorClass).toBe('timeout');
+        const errors = eventPayloads(job, 'error');
+        expect(errors).toHaveLength(1);
+        expect(errors[0]).toMatchObject({
+            code: 'timeout',
+            errorClass: 'timeout',
+            upstreamStatus: null,
+            message: `Generation attempt timed out after ${timeoutMs}ms`,
+        });
+        expect(job.attempts).toHaveLength(1);
+        expect(job.attempts[0]).toMatchObject({
+            errorClass: 'timeout',
+            retryable: true,
+            upstreamStatus: null,
+        });
     });
 });

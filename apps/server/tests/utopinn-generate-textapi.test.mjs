@@ -15,7 +15,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -321,9 +321,15 @@ async function pollJob(baseURL, session, jobId, { tries = 80 } = {}) {
 test('/api/utopinn/generate e2e — text/kobold/novel 三分支 + 未知 api 400', async (t) => {
     const upstream = await startTextUpstream();
     const prebuilt = findPrebuiltBundles();
+    // This spec can run in a clean worktree where the developer-only
+    // apps/server/data seed directory does not exist. Boot against an empty
+    // scratch dataRoot; first-run server initialization creates the user
+    // directories before the fixtures below populate them.
+    const dataRoot = mkdtempSync(resolve(__dirname, '.e2e-scratch/utopinn-textapi-data-'));
     const server = await startServer({
         batchKey: 'generation',
         scenarioId: 'utopinn-textapi',
+        useExistingDataRoot: dataRoot,
         extraEnv: {
             ...(prebuilt ? { LUKER_PREBUILT_BUNDLES_DIR: prebuilt } : {}),
             NO_PROXY: '*', no_proxy: '*',
@@ -407,6 +413,7 @@ test('/api/utopinn/generate e2e — text/kobold/novel 三分支 + 未知 api 400
             assert.ok(job, 'job reachable');
             assert.ok(job.persisted, `persisted, last=${JSON.stringify(job)}`);
             assert.equal(job.text, KOBOLD_REPLY);
+            assert.equal(job.attempts?.[0]?.protocol, 'kobold', JSON.stringify(job.attempts));
             const gen = upstream.requests.find((r) => r.url === '/v1/generate');
             assert.ok(gen, 'mock saw /v1/generate');
             assert.equal(typeof gen.body.prompt, 'string');
@@ -419,6 +426,9 @@ test('/api/utopinn/generate e2e — text/kobold/novel 三分支 + 未知 api 400
             // +abort 钩),不进上游体 —— 非流式由命中 /v1/generate 而非
             // /extra/generate/stream 这一事实钉死
             assert.equal('streaming' in gen.body, false);
+            assert.equal('luker_generation' in gen.body, false);
+            assert.equal('protocol' in gen.body, false);
+            assert.equal('audit' in gen.body, false);
             assert.equal(gen.body.rep_pen_slope, 0.9);
             // 探测版 1.2.5/1.50 → 全旗标开:min_p/mirostat/stop_sequence 上行
             assert.equal(gen.body.min_p, 0.05);
@@ -443,6 +453,7 @@ test('/api/utopinn/generate e2e — text/kobold/novel 三分支 + 未知 api 400
             // 塑形层已在 dispatch 前把 request.body 改成 novel 形 ——
             // requestMeta.model 落 'clio-v1'(chat 旁落会是 chat 模型/空)
             assert.equal(job.model, 'clio-v1', JSON.stringify(job));
+            assert.equal(job.attempts?.[0]?.protocol, 'novel', JSON.stringify(job.attempts));
             // runner 对 emit.error 只记事件,job.error 被空产出检查盖成通用串;
             // 更强的路由证据在 request-inspector:provider 专属错误串挂在
             // 本 job 的 inspection 记录上(attach 之前缺 key → fail(400))

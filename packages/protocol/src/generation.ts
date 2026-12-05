@@ -108,6 +108,11 @@ export interface GenerateRequest {
          *  generation_started/ended|stopped itself — the server transition
          *  funnel stays silent for this job (no double events). */
         th_self_managed?: boolean;
+        /** Optional per-upstream-attempt timeout in milliseconds. Omitted/invalid
+         *  means no attempt timeout (pre-PR-3 behavior). */
+        timeout_ms?: number;
+        /** camelCase alias accepted by the server while clients migrate. */
+        timeoutMs?: number;
     };
     // —— 透传派发参数(chat_completion_source/model/temperature/…按上游 body 走)
     [key: string]: unknown;
@@ -186,6 +191,28 @@ export interface GenerationJobSummary {
     updated_at: number;
 }
 
+/**
+ * One upstream dispatch attempt audit record. Times are epoch milliseconds.
+ * Fields are transport facts only: no key/Authorization, prompt/messages, or
+ * complete upstream error body. `usage` is present only when upstream reported it.
+ */
+export interface GenerationAttemptAudit {
+    attemptIndex: number;
+    profileId: string | null;
+    profileName: string | null;
+    modelId: string | null;
+    protocol: string | null;
+    startedAt: number;
+    endedAt: number | null;
+    timeoutMs: number | null;
+    upstreamStatus: number | null;
+    errorClass: string | null;
+    retryable: boolean | null;
+    firstBytesAt: number | null;
+    chars: number;
+    usage?: Record<string, unknown>;
+}
+
 /** GET /api/utopinn/jobs/:id → GenerationJobDetail(events 不回传,走 WS resume)。 */
 export interface GenerationJobDetail {
     id: string;
@@ -199,6 +226,8 @@ export interface GenerationJobDetail {
     errorClass?: string | null;
     /** 有界/脱敏后的上游错误正文诊断片段;非上游失败或老 job 为 null。 */
     bodySnippet?: string | null;
+    /** PR-3 attempt audit. Currently exactly one entry per dispatch; empty for pre-PR-3 jobs. */
+    attempts: GenerationAttemptAudit[];
     persisted: boolean;
     lastSeq: number;
     eventCount: number;

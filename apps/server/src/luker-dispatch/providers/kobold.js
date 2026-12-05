@@ -112,8 +112,25 @@ function buildKoboldHeaders(apiServer) {
     return headers;
 }
 
-async function delay(ms) {
-    await new Promise(resolve => setTimeout(resolve, ms));
+async function delay(ms, signal = null) {
+    if (signal?.aborted) {
+        throw signal.reason ?? Object.assign(new Error('The user aborted a request.'), { name: 'AbortError' });
+    }
+    await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            cleanup();
+            resolve();
+        }, ms);
+        const onAbort = () => {
+            cleanup();
+            reject(signal.reason ?? Object.assign(new Error('The user aborted a request.'), { name: 'AbortError' }));
+        };
+        const cleanup = () => {
+            clearTimeout(timer);
+            signal?.removeEventListener?.('abort', onAbort);
+        };
+        signal?.addEventListener?.('abort', onAbort, { once: true });
+    });
 }
 
 /**
@@ -203,7 +220,7 @@ export async function dispatchKobold(ctx) {
                 if (!resp.ok && (resp.status === 403 || resp.status === 503)) {
                     if (attempt < MAX_RETRIES - 1) {
                         console.warn(`KoboldAI is busy. Retry attempt ${attempt + 1} of ${MAX_RETRIES}...`);
-                        await delay(RETRY_DELAY_MS);
+                        await delay(RETRY_DELAY_MS, ctx.signal);
                         continue;
                     }
                 }

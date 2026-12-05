@@ -365,6 +365,7 @@ export function apply(ctx) {
             upstreamStatus: job.upstreamStatus ?? null,
             errorClass: job.errorClass || null,
             bodySnippet: job.bodySnippet || null,
+            attempts: Array.isArray(job.attempts) ? job.attempts : [],
             persisted: Boolean(job.persisted),
             lastSeq: job.lastSeq ?? 0,
             eventCount: Array.isArray(job.events) ? job.events.length : 0,
@@ -407,7 +408,7 @@ export function apply(ctx) {
         if (job.abortController) {
             try { job.abortController.abort('client abort'); } catch { /* already aborted */ }
         }
-        failGenerationJob(job, 'aborted by client');
+        failGenerationJob(job, 'aborted by client', { upstreamStatus: null, errorClass: 'aborted' });
         return response.send({ aborted: true });
     });
 
@@ -700,6 +701,7 @@ export function apply(ctx) {
                 return runLukerDispatch(request, response, {
                     endpoint: 'utopinn-generate',
                     select: () => dispatchKobold,
+                    attemptAudit: { protocol: 'kobold' },
                 });
             }
 
@@ -753,6 +755,7 @@ export function apply(ctx) {
                 return runLukerDispatch(request, response, {
                     endpoint: 'utopinn-generate',
                     select: () => dispatchNovelAI,
+                    attemptAudit: { protocol: 'novel' },
                 });
             }
 
