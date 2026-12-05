@@ -363,4 +363,37 @@ describe('dispatchKobold', () => {
         expect(ctx._emitted.filter(e => e.kind === 'chunk')).toHaveLength(0);
         expect(ctx._emitted.filter(e => e.kind === 'error').length).toBeGreaterThan(0);
     });
+
+    test('retry backoff observes abort signal and does not fire another upstream attempt', async () => {
+        let calls = 0;
+        const fetchMock = jest.fn(async () => {
+            calls++;
+            if (calls === 1) {
+                return new Response('overloaded', {
+                    status: 503,
+                    headers: { 'content-type': 'text/plain' },
+                });
+            }
+            return new Response(JSON.stringify({ results: [{ text: 'late retry' }] }), {
+                status: 200,
+                headers: { 'content-type': 'application/json' },
+            });
+        });
+        const ac = new AbortController();
+        const ctx = fakeCtx({ signal: ac.signal, onFetch: fetchMock });
+        const startedAt = Date.now();
+        const pending = dispatchKobold(ctx);
+        for (let i = 0; i < 100 && calls === 0; i++) {
+            await new Promise(resolve => setTimeout(resolve, 5));
+        }
+        expect(calls).toBe(1);
+        ac.abort();
+        await pending;
+
+        expect(Date.now() - startedAt).toBeLessThan(1000);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(ctx._emitted.filter(e => e.kind === 'chunk')).toHaveLength(0);
+        expect(ctx._emitted.filter(e => e.kind === 'error')).toHaveLength(1);
+    }, 5000);
+
 });

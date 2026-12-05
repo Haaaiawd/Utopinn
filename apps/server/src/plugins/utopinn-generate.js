@@ -701,6 +701,7 @@ export function apply(ctx) {
                 return runLukerDispatch(request, response, {
                     endpoint: 'utopinn-generate',
                     select: () => dispatchKobold,
+                    attemptAudit: { protocol: 'kobold' },
                 });
             }
 
@@ -754,6 +755,7 @@ export function apply(ctx) {
                 return runLukerDispatch(request, response, {
                     endpoint: 'utopinn-generate',
                     select: () => dispatchNovelAI,
+                    attemptAudit: { protocol: 'novel' },
                 });
             }
 

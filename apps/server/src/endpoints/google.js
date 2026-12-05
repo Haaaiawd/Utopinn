@@ -39,7 +39,28 @@ function createCompleteWavFile(pcmData, sampleRate) {
 }
 
 // Vertex AI authentication helper functions
-export async function getVertexAIAuth(request) {
+function abortReason(signal) {
+    return signal?.reason ?? Object.assign(new Error('The user aborted a request.'), { name: 'AbortError' });
+}
+
+async function waitWithAbort(promise, signal) {
+    if (!signal) return await promise;
+    if (signal.aborted) throw abortReason(signal);
+    return await new Promise((resolve, reject) => {
+        const cleanup = () => signal.removeEventListener('abort', onAbort);
+        const onAbort = () => {
+            cleanup();
+            reject(abortReason(signal));
+        };
+        promise.then(
+            value => { cleanup(); resolve(value); },
+            error => { cleanup(); reject(error); },
+        );
+        signal.addEventListener('abort', onAbort, { once: true });
+    });
+}
+
+export async function getVertexAIAuth(request, { signal = null } = {}) {
     const authMode = request.body.vertexai_auth_mode || 'express';
 
     if (request.body.reverse_proxy) {
@@ -66,12 +87,15 @@ export async function getVertexAIAuth(request) {
             try {
                 const serviceAccount = JSON.parse(serviceAccountJson);
                 const jwtToken = await generateJWTToken(serviceAccount);
-                const accessToken = await getAccessToken(jwtToken);
+                const accessToken = await getAccessToken(jwtToken, { signal });
                 return {
                     authHeader: `Bearer ${accessToken}`,
                     authType: 'full',
                 };
             } catch (error) {
+                if (error?.name === 'AbortError' || error?.code === 'timeout') {
+                    throw error;
+                }
                 console.error('Failed to authenticate with service account:', error);
                 throw new Error(`Service account authentication failed: ${error.message}`);
             }
@@ -116,7 +140,8 @@ export async function generateJWTToken(serviceAccount) {
     return `${signatureInput}.${signature}`;
 }
 
-export async function getAccessToken(jwtToken) {
+export async function getAccessToken(jwtToken, { signal = null } = {}) {
+    if (signal?.aborted) throw abortReason(signal);
     const response = await fetch('https://oauth2.googleapis.com/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -124,15 +149,16 @@ export async function getAccessToken(jwtToken) {
             grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
             assertion: jwtToken,
         }),
+        signal: signal ?? undefined,
     });
 
     if (!response.ok) {
-        const error = await response.text();
+        const error = await waitWithAbort(response.text(), signal);
         throw new Error(`Failed to get access token: ${error}`);
     }
 
     /** @type {any} */
-    const data = await response.json();
+    const data = await waitWithAbort(response.json(), signal);
     return data.access_token;
 }
 

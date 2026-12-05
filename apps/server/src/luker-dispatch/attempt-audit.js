@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { normalizeDispatchError } from './upstream-errors.js';
+import { classifyUpstreamError, normalizeDispatchError } from './upstream-errors.js';
 
 const RETRYABLE_UPSTREAM_STATUSES = new Set([408, 409, 425, 429, 500, 502, 503, 504]);
 const DETERMINISTIC_UPSTREAM_STATUSES = new Set([400, 401, 403, 404, 422]);
-const RETRYABLE_ERROR_CLASSES = new Set(['network', 'timeout', 'rate_limit', 'server_error']);
+const RETRYABLE_ERROR_CLASSES = new Set(['network', 'timeout', 'rate_limit', 'server_error', 'empty_output']);
 const NON_RETRYABLE_ERROR_CLASSES = new Set(['aborted', 'auth', 'invalid_request', 'not_found']);
 const USAGE_FORBIDDEN_KEY_RE = /(api[-_]?key|access[-_]?token|refresh[-_]?token|authorization|secret|password)/i;
 
@@ -53,12 +53,31 @@ export function createAttemptTimeoutError(timeoutMs) {
     return err;
 }
 
+/** Failure projection for an observed upstream HTTP status without an error frame. */
+export function createObservedUpstreamStatusError(status) {
+    const numericStatus = Number(status);
+    const err = new Error(`Upstream HTTP ${numericStatus}`);
+    err.code = 'upstream_error';
+    err.errorClass = classifyUpstreamError({ status: numericStatus });
+    err.upstreamStatus = numericStatus;
+    return err;
+}
+
+/** Local generation-result failure: upstream finished, but produced no text. */
+export function createEmptyGenerationOutputError(message = 'Generation produced no output.') {
+    const err = new Error(String(message || 'Generation produced no output.'));
+    err.code = 'empty_output';
+    err.errorClass = 'empty_output';
+    err.upstreamStatus = null;
+    return err;
+}
+
 /**
  * Initial audit record for the single dispatch attempt. Identity fields are
  * copied from the already-resolved dispatch body/request metadata only; no
  * secret, authorization header, prompt, or message content is represented.
  */
-export function createGenerationAttempt(request, { timeoutMs = null } = {}) {
+export function createGenerationAttempt(request, { timeoutMs = null, protocol = null } = {}) {
     const body = request?.body ?? {};
     return {
         attemptIndex: 0,
@@ -66,6 +85,7 @@ export function createGenerationAttempt(request, { timeoutMs = null } = {}) {
         profileName: nonEmptyString(request?.utopinnProfile?.name),
         modelId: nonEmptyString(body.model),
         protocol: nonEmptyString(
+            protocol,
             body.chat_completion_source,
             body.api_type,
             body.api && body.api !== 'chat' ? body.api : null,
@@ -217,6 +237,18 @@ export function finalizeGenerationAttempt(attempt, {
     attempt.chars = Math.max(0, Number(chars) || 0);
     if (usage && typeof usage === 'object' && !Array.isArray(usage)) {
         attempt.usage = usage;
+    }
+
+    // Wire-frame shape is not the generation result. Several legacy provider
+    // contracts forward HTTP failures as head + error-body + end without an
+    // error frame; the observed head status is still authoritative audit
+    // evidence. Likewise, an empty local generation result is a failure of
+    // this attempt even though the transport ended cleanly.
+    if (!failure && Number(attempt.upstreamStatus) >= 400) {
+        failure = createObservedUpstreamStatusError(attempt.upstreamStatus);
+    }
+    if (failure && String(failure.errorClass || '') === 'empty_output' && Number(attempt.upstreamStatus) >= 400) {
+        failure = createObservedUpstreamStatusError(attempt.upstreamStatus);
     }
 
     if (failure) {

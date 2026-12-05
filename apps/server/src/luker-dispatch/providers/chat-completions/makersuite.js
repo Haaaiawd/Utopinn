@@ -119,7 +119,7 @@ export async function dispatchMakerSuite(ctx) {
             return;
         }
         try {
-            const auth = await getVertexAIAuth(buildLegacyRequestShim(ctx));
+            const auth = await getVertexAIAuth(buildLegacyRequestShim(ctx), { signal: ctx.signal });
             authHeader = auth.authHeader;
             authType = auth.authType;
             console.debug(`Using Vertex AI authentication type: ${authType}`);
