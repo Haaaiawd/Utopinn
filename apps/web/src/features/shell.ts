@@ -489,7 +489,7 @@ const zh: Record<string, string> = {
     'slash.menu.disabled': '斜杠指令已停用 — 点此仍可打开菜单',
 
     // 供应商配置卡(DSH 风格 per-source 卡;append-only)。
-    'st.conn.enable': '启用', 'st.conn.activeBadge': '生效中',
+    'st.conn.enable': '启用', 'st.conn.activeBadge': '当前',
     'st.conn.sharedUrl': '共用', 'st.conn.modelLabel': '模型',
     'st.conn.modelPh': '模型 id(生效源可从上游清单选)',
     'st.conn.probeActivateHint': '探测只打生效源 —— 测试会先启用该卡再探测',
@@ -504,6 +504,19 @@ const zh: Record<string, string> = {
     'st.conn.manualLabel': '手填模型', 'st.conn.manualPh': '模型 id,回车加入',
     'st.conn.disableLabel': '停用此配置(不进派发与选择器)', 'st.conn.confirmSave': '确认并保存',
     'st.conn.defaultBadge': '默认', 'st.conn.disabledBadge': '已停用',
+
+    'conn.state.noProfile': '连接未配置', 'conn.state.missingCredential': '连接未配置',
+    'conn.state.unknownCredential': '连接状态未知', 'conn.state.noModel': '未选择模型',
+    'conn.state.untested': '未测试', 'conn.state.ready': '已连接', 'conn.state.failed': '连接失败',
+    'conn.configure': '配置连接', 'conn.testNow': '立即测试', 'conn.retry': '重试',
+    'conn.guide.missingCredential': '当前连接没有可用密钥;模型名只是预选,不能生成。',
+    'conn.guide.noProfile': '还没有启用的连接配置;先配置 API 与密钥。',
+    'conn.guide.noModel': '当前连接没有可用模型;先去配置里勾选或手填模型。',
+    'conn.guide.unknownCredential': '密钥状态还没有确认;确认前不会把模型名当作可生成证明。',
+    'conn.guide.untested': '凭据已存在,但这条连接还没有探测成功。',
+    'conn.guide.failed': '最近一次连接探测失败;检查配置后重试。',
+    'conn.blocked': '连接未就绪 —— 已保留草稿,请先完成配置与探测',
+    'conn.probe.success': '连接可用', 'conn.probe.failed': '连接探测失败',
 };
 
 /* en 词面约定:缺省回显键名(占位诚实态);新增键给真英文的在这覆盖。 */
@@ -1009,6 +1022,19 @@ const en: Record<string, string> = {
     'st.conn.manualLabel': 'Manual models', 'st.conn.manualPh': 'Model id, Enter to add',
     'st.conn.disableLabel': 'Disable this profile (excluded from dispatch & picker)', 'st.conn.confirmSave': 'Confirm & save',
     'st.conn.defaultBadge': 'default', 'st.conn.disabledBadge': 'disabled',
+
+    'conn.state.noProfile': 'Connection not configured', 'conn.state.missingCredential': 'Connection not configured',
+    'conn.state.unknownCredential': 'Connection state unknown', 'conn.state.noModel': 'No model selected',
+    'conn.state.untested': 'Not tested', 'conn.state.ready': 'Connected', 'conn.state.failed': 'Connection failed',
+    'conn.configure': 'Configure connection', 'conn.testNow': 'Test now', 'conn.retry': 'Retry',
+    'conn.guide.missingCredential': 'This connection has no usable key; the model name is only a selection and cannot generate.',
+    'conn.guide.noProfile': 'No enabled connection profile yet; configure an API and key first.',
+    'conn.guide.noModel': 'This connection has no enabled model; check or enter one in settings first.',
+    'conn.guide.unknownCredential': 'Credential state has not been confirmed yet; a model name is not proof of generation until then.',
+    'conn.guide.untested': 'A credential exists, but this connection has not passed a probe yet.',
+    'conn.guide.failed': 'The latest connection probe failed; check the configuration and retry.',
+    'conn.blocked': 'Connection not ready — draft preserved; finish configuration and probing first',
+    'conn.probe.success': 'Connection ready', 'conn.probe.failed': 'Connection probe failed',
 };
 
 export const shellFeature: Feature = {

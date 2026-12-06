@@ -14,6 +14,7 @@ import { getMe, probeAuthState, type CurrentUser } from './api/account';
 import { consumeOAuthReturnTo } from './lib/postLoginTarget';
 import { invalidateCharDocs, listCharacters, type CardItem } from './api/characters';
 import { listProfiles, type ActiveModelPointer, type ConnectionProfile } from './api/connection';
+import { listSecrets, type SecretsResponse } from './api/secrets';
 import { fileToDraft, MAX_IMPORT_BYTES, type ImportDraft } from './api/import';
 import { listPersonas, type ActivePersona, type PersonaItem } from './api/personas';
 import { listPresets, type PresetDocument } from './api/presets';
@@ -53,6 +54,7 @@ import {
 } from './lib/mobileShell';
 import { readMobileFloatSpace } from './lib/useViewportInset';
 import { loadableActivePresetName, resolvePresetSelection } from './lib/presetSelection';
+import { resolveConnectionReadiness, selectConnectionProfile } from './lib/connectionReadiness';
 import { shellFeature } from './features/shell';
 import { chatFeature } from './features/chat';
 import { studioFeature } from './features/studio';
@@ -289,6 +291,8 @@ function Shell() {
     /* ——— 连接/模型/预设/全局世界书(离线=MOCK 兜底;online 水合真数据) ——— */
     const [connSource, setConnSource] = useState('openai');
     const [connProfiles, setConnProfiles] = useState<ConnectionProfile[]>([]);
+    const [connSecrets, setConnSecrets] = useState<SecretsResponse | null>(null);
+    const [connSecretsError, setConnSecretsError] = useState<string | null>(null);
     const [models, setModels] = useState<ModelItem[]>(MOCK_MODELS);
     const [modelsError, setModelsError] = useState<string | null>(null);
     const [activeModel, setActiveModelState] = useState<ActiveModelPointer | null>(
@@ -562,13 +566,22 @@ function Shell() {
     }, []);
 
     const refreshConnection = useCallback(async (opts?: { freshModels?: boolean }) => {
-        const [stRes, mdRes, prRes, wlRes, bgRes] = await Promise.allSettled([
+        const [stRes, mdRes, prRes, wlRes, bgRes, secRes] = await Promise.allSettled([
             getSettings(),
             listProfiles(),
             listPresets('openai', { includeDocs: true }),
             listWorlds(),
             listBackgrounds(),
+            listSecrets(),
         ]);
+
+        if (secRes.status === 'fulfilled') {
+            setConnSecrets(secRes.value);
+            setConnSecretsError(null);
+        } else {
+            setConnSecrets(null);
+            setConnSecretsError(secRes.reason instanceof Error ? secRes.reason.message : String(secRes.reason));
+        }
 
         const st = stRes.status === 'fulfilled' ? stRes.value.settings : null;
         /* Ambience degrade trace (issue #60): the slot keeps its previous
@@ -793,6 +806,11 @@ function Shell() {
         });
         return () => setSharedDocErrorHandler(() => undefined);
     }, [showHint, t]);
+
+    const connectionReadiness = useMemo(() => resolveConnectionReadiness({
+        profile: selectConnectionProfile(connProfiles, activeModel),
+        secrets: connSecrets,
+    }), [connProfiles, activeModel, connSecrets, connSecretsError]);
 
     const setActiveModel = useCallback((sel: ActiveModelPointer) => {
         setActiveModelState(sel);
@@ -1228,7 +1246,7 @@ function Shell() {
         adminNav,
         setAdminNav: (v: string) => { setAdminNav(v); setMobileDrawer(false); },
         selectedPlugin, setSelectedPlugin,
-        connSource, connProfiles,
+        connSource, connProfiles, connectionReadiness,
         models, modelsError, activeModel, setActiveModel,
         presets, activePresetId, missingPresetName, pickPreset,
         presetDoc, mutatePresetDoc, reloadPresetDoc,
@@ -1257,7 +1275,7 @@ function Shell() {
         currentUser, refreshCurrentUser, personas, refreshPersonas, persona,
         openDropdown, accountPopOpen, settingsOpen, settingsTab, cmdkOpen, mobileDrawer,
         sheetSnap, vpMode, isMobile, studioNav, pluginsNav, adminNav, selectedPlugin,
-        connSource, connProfiles, models, modelsError, activeModel, setActiveModel,
+        connSource, connProfiles, connectionReadiness, models, modelsError, activeModel, setActiveModel,
         presets, activePresetId, missingPresetName, pickPreset, presetDoc, mutatePresetDoc, reloadPresetDoc, chatRevision, notifyChatMutation, chatMutationInFlight, beginChatMutation, endChatMutation, presetParams, setPresetParam, togglePresetBlock,
         globalLore, toggleGlobalLore, worldbook, refreshConnection,
         chatSettings, stageData, openSettings,

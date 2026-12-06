@@ -43,6 +43,7 @@ import { CardMasonry, CardTile } from '../CardTile';
 import { PluginsSections, useServerPlugins } from '../views/plugins';
 import { useViewportInset, readVvKbdPx } from '../../lib/useViewportInset';
 import { resolveSheetSnap, sheetDragHeight, resolveKbdFloatAction, isEditableField, focusInsideFloat } from '../../lib/mobileShell';
+import { PROFILE_SECRET_POOL, connectionReadinessToken, resolveConnectionReadiness } from '../../lib/connectionReadiness';
 
 const mono = 'font-mono-ui';
 const inputCls = 'w-full rounded-lg px-2.5 text-[12px] outline-none';
@@ -1050,11 +1051,6 @@ export function Cmdk() {
    探测走目标制(POST /connection/test|models):profile_id 或内联草稿
    {format,baseUrl,secretId,key} —— 编辑器未落盘草稿直测,瞬时 key 不落盘;
    密钥只回显掩码,profile 只存 secretId 引用。'default' 档(迁移合成)置顶。 */
-const PROFILE_SECRET_POOL: Record<ConnectionProfileFormat, string> = {
-    openai: 'api_key_custom',
-    anthropic: 'api_key_claude',
-};
-
 /* 供应商预设:格式内可选端点 —— 选预设自动带出 baseUrl(仍可改)。 */
 const PROFILE_PRESETS: Record<ConnectionProfileFormat, { id: string; label: string; baseUrl: string }[]> = {
     openai: [
@@ -1465,6 +1461,14 @@ function ConnectionSection() {
             <div className="inset-group">
                 {sorted.map((p) => {
                     const nModels = p.models.checked.length + p.models.manual.length;
+                    const readiness = resolveConnectionReadiness({ profile: p, secrets: secrets.data ?? null });
+                    const readinessStyle = readiness.ready
+                        ? { background: 'var(--primary-bg)', color: 'var(--primary-fg)' }
+                        : readiness.status === 'failed'
+                            ? { background: 'var(--status-danger)', color: '#fff' }
+                            : readiness.status === 'missing-credential' || readiness.status === 'no-profile' || readiness.status === 'no-model'
+                                ? { background: 'var(--status-warn)', color: '#fff' }
+                                : { background: 'var(--bg-active)', color: 'var(--fg-secondary)' };
                     return (
                         <div key={p.id} className="inset-row">
                             <div className="min-w-0 flex-1">
@@ -1480,10 +1484,18 @@ function ConnectionSection() {
                                         <span className="shrink-0 text-[9.5px] text-[color:var(--status-warn)]">{t('st.conn.disabledBadge')}</span>
                                     )}
                                     {activePid === p.id && !p.disabled && (
-                                        <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium" style={{ background: 'var(--primary-bg)', color: 'var(--primary-fg)' }}>
+                                        <span className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium" style={{ background: 'var(--bg-active)', color: 'var(--fg-secondary)' }}>
                                             {t('st.conn.activeBadge')}
                                         </span>
                                     )}
+                                    <span
+                                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
+                                        style={readinessStyle}
+                                        data-profile-readiness={readiness.status}
+                                        title={t(`conn.guide.${connectionReadinessToken(readiness.status)}`)}
+                                    >
+                                        {t(`conn.state.${connectionReadinessToken(readiness.status)}`)}
+                                    </span>
                                 </div>
                                 <div className={`mt-0.5 truncate text-[10.5px] text-[color:var(--fg-muted)] ${mono}`}>
                                     {p.baseUrl || (p.format === 'anthropic' ? 'api.anthropic.com' : '—')}
