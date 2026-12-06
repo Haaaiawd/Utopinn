@@ -810,7 +810,8 @@ function Shell() {
     const connectionReadiness = useMemo(() => resolveConnectionReadiness({
         profile: selectConnectionProfile(connProfiles, activeModel),
         secrets: connSecrets,
-    }), [connProfiles, activeModel, connSecrets, connSecretsError]);
+        legacySource: connSource,
+    }), [connProfiles, activeModel, connSecrets, connSecretsError, connSource]);
 
     const setActiveModel = useCallback((sel: ActiveModelPointer) => {
         setActiveModelState(sel);

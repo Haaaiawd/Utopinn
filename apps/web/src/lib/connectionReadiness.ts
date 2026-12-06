@@ -14,6 +14,7 @@ export type ConnectionCredentialPresence = 'user' | 'shared' | 'none' | 'unknown
 
 export type ConnectionReadinessStatus =
     | 'no-profile'
+    | 'legacy'
     | 'missing-credential'
     | 'unknown-credential'
     | 'no-model'
@@ -28,6 +29,8 @@ export interface ConnectionReadiness {
     credential: ConnectionCredentialPresence;
     probedAt: number | null;
     modelCount: number;
+    /** true = generation is known impossible client-side; false = warn/soft state only. */
+    blocking: boolean;
 }
 
 export function resolveProfileCredential(
@@ -65,14 +68,17 @@ export function selectConnectionProfile(
     return enabled[0] ?? null;
 }
 
-export function resolveConnectionReadiness({ profile, secrets }: {
+export function resolveConnectionReadiness({ profile, secrets, legacySource = '' }: {
     profile: ConnectionProfile | null;
     secrets: SecretsResponse | null | undefined;
+    /** Legacy single-slot chat completion source (oai_settings.chat_completion_source). */
+    legacySource?: string | null | undefined;
 }): ConnectionReadiness {
     if (!profile) {
+        const legacy = typeof legacySource === 'string' && legacySource.trim().length > 0;
         return {
-            status: 'no-profile', ready: false, profile: null,
-            credential: 'unknown', probedAt: null, modelCount: 0,
+            status: legacy ? 'legacy' : 'no-profile', ready: false, profile: null,
+            credential: 'unknown', probedAt: null, modelCount: 0, blocking: false,
         };
     }
     const credential = resolveProfileCredential(profile, secrets);
@@ -84,10 +90,11 @@ export function resolveConnectionReadiness({ profile, secrets }: {
         credential,
         probedAt: probe?.at ?? null,
         modelCount,
+        blocking: false,
     };
     if (credential === 'unknown') return { ...base, status: 'unknown-credential' };
-    if (credential === 'none') return { ...base, status: 'missing-credential' };
-    if (modelCount === 0) return { ...base, status: 'no-model' };
+    if (credential === 'none') return { ...base, status: 'missing-credential', blocking: true };
+    if (modelCount === 0) return { ...base, status: 'no-model', blocking: true };
     if (!probe) return { ...base, status: 'untested' };
     if (probe.ok) return { ...base, status: 'ready', ready: true };
     return { ...base, status: 'failed' };

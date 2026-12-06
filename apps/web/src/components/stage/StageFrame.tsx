@@ -776,7 +776,7 @@ function PresetPop({ onClose }: { onClose: () => void }) {
     const { t } = useI18n();
     const s = useShell();
     const connToken = connectionReadinessToken(s.connectionReadiness.status);
-    const connBlocked = s.live && !s.connectionReadiness.ready;
+    const connWarning = s.live && !s.connectionReadiness.ready && s.connectionReadiness.status !== 'legacy';
     const pp = s.presetParams;
     const sliders: { k: 'temp' | 'topP' | 'ctxLen' | 'maxReply'; label: string; min: number; max: number; step: number; fmt: (v: number) => string }[] = [
         { k: 'temp', label: t('param.temp'), min: 0, max: 1.5, step: 0.05, fmt: (v) => v.toFixed(2) },
@@ -808,13 +808,13 @@ function PresetPop({ onClose }: { onClose: () => void }) {
                         <div className="relative min-w-0">
                             <button type="button" className="sh-select-trigger" title={t('panel.preset.model')} onClick={() => s.setOpenDropdown(s.openDropdown === 'model' ? null : 'model')}>
                                 <span className="truncate font-mono-ui text-[11.5px]">
-                                    {s.live ? (connBlocked ? t(`conn.state.${connToken}`) : (s.models.find((m) => m.id === s.activeModel?.modelId && (m.profileId ?? '') === (s.activeModel?.profileId ?? ''))?.short || s.activeModel?.modelId || t('st.conn.noModels'))) : t('stage.demoData')}
+                                    {s.live ? (connWarning ? t(`conn.state.${connToken}`) : (s.models.find((m) => m.id === s.activeModel?.modelId && (m.profileId ?? '') === (s.activeModel?.profileId ?? ''))?.short || s.activeModel?.modelId || t('st.conn.noModels'))) : t('stage.demoData')}
                                 </span>
                                 <span className="shrink-0 text-[color:var(--fg-muted)]"><Icon name="chevronDown" size={12} /></span>
                             </button>
                             {s.openDropdown === 'model' && (
                                 <div className="sh-select-menu max-h-60 overflow-y-auto">
-                                    {connBlocked && (
+                                    {connWarning && (
                                         <div className="space-y-2 border-b border-[color:var(--border-hairline)] p-2.5 text-[11px] text-[color:var(--fg-muted)]">
                                             <div>{t(`conn.guide.${connToken}`)}</div>
                                             <button
@@ -1054,7 +1054,7 @@ export function StageFrame({ children }: { children: ReactNode }) {
     const model = s.models.find((m) => m.id === s.activeModel?.modelId && (m.profileId ?? '') === (s.activeModel?.profileId ?? ''));
     const connReadiness = s.connectionReadiness;
     const connToken = connectionReadinessToken(connReadiness.status);
-    const connBlocked = s.live && !connReadiness.ready;
+    const connWarning = s.live && !connReadiness.ready && connReadiness.status !== 'legacy';
     const offline = s.serverStatus === 'offline';
     const streaming = busy && job !== null;
     const groupId = s.chat?.groupId ?? null;
@@ -1553,7 +1553,7 @@ export function StageFrame({ children }: { children: ReactNode }) {
     }, [s, busy, groupDoc, patchFloor, reload, writeBackGroupGeneration, refreshTokens, refreshPanels, t]);
 
     const connectionGate = useCallback((openSettings = true): boolean => {
-        if (!s.live || s.connectionReadiness.ready) return true;
+        if (!s.live || s.connectionReadiness.ready || !s.connectionReadiness.blocking) return true;
         s.hint(t('conn.blocked'), true);
         if (openSettings) s.openSettings('api');
         return false;
@@ -2546,7 +2546,7 @@ export function StageFrame({ children }: { children: ReactNode }) {
                         </div>
                     )}
                     <div className="composer-shell mx-auto w-full max-w-[660px] space-y-2.5 rounded-[14px] p-3">
-                        {connBlocked && (
+                        {connWarning && (
                             <div
                                 data-connection-readiness={connReadiness.status}
                                 className="flex flex-wrap items-center gap-2 rounded-xl border px-2.5 py-2"
@@ -2729,7 +2729,7 @@ export function StageFrame({ children }: { children: ReactNode }) {
                                     onClick={() => setMenu(menu === 'preset' ? 'none' : 'preset')}
                                     title={t('composer.presetModel')}
                                 >
-                                    <span className="hidden sm:inline">{connBlocked ? t(`conn.state.${connToken}`) : (model?.short ?? t('composer.presetModel'))}</span>
+                                    <span className="hidden sm:inline">{connWarning ? t(`conn.state.${connToken}`) : (model?.short ?? t('composer.presetModel'))}</span>
                                     <span className="sm:hidden">{t('composer.presetModelShort')}</span>
                                     <Icon name="chevronDown" size={12} />
                                 </button>
