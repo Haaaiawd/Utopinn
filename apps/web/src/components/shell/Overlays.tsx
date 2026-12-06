@@ -1004,7 +1004,7 @@ export function Cmdk() {
                 <div className="max-h-72 space-y-3 overflow-y-auto p-2">
                     {sHits.length > 0 && (
                         <div>
-                            <div className="px-2.5 py-1 text-[10.5px] font-medium text-[color:var(--fg-muted)]">{t('tree.cardSessions')}</div>
+                            <div className="px-2.5 py-1 text-[10.5px] font-medium text-[color:var(--fg-muted)]">{t('cmdk.sessions')}</div>
                             {sHits.map((c) => {
                                 const card = s.cards.get(c.charDir);
                                 return (
@@ -1032,7 +1032,12 @@ export function Cmdk() {
                             ))}
                         </div>
                     )}
-                    {!sHits.length && !pHits.length && <div className="px-3 py-4 text-center text-[11.5px] text-[color:var(--fg-faint)]">{t('cmdk.empty')}</div>}
+                    {!sHits.length && !pHits.length && (
+                        <div className="px-3 py-4 text-center">
+                            <div className="text-[11.5px] text-[color:var(--fg-muted)]">{t('cmdk.empty')}</div>
+                            <div className="mx-auto max-w-full text-[10.5px] leading-relaxed text-[color:var(--fg-faint)]">{t('cmdk.emptyHint')}</div>
+                        </div>
+                    )}
                 </div>
             </div>
         </div>

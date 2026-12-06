@@ -204,7 +204,7 @@ const zh: Record<string, string> = {
     'login.err.oauth.notConfigured': '该第三方登录方式未在服务端配置',
     'chat.demo': '演示', 'stage.demoData': '离线演示数据 · 不落库',
     /* cmdk + 设置 */
-    'cmdk.placeholder': '搜索卡、世界书、插件…', 'cmdk.empty': '没有匹配项', 'cmdk.views': '视图', 'cmdk.panels': '板块',
+    'cmdk.placeholder': '搜索会话和面板…', 'cmdk.empty': '没有匹配项', 'cmdk.emptyHint': '只索引会话与右栏面板；卡、世界书、插件请到工坊查找', 'cmdk.sessions': '会话', 'cmdk.views': '视图', 'cmdk.panels': '板块',
     'st.account': '账户与同步', 'st.api': 'API 与连接', 'st.chat': '聊天与消息', 'st.appearance': '背景与 CSS',
     'st.plugins': '内核插件', 'st.diagnostics': '诊断与备份', 'st.about': '关于',
     'st.renderCount': '渲染消息数', 'st.autoParseThink': '自动解析 think',
@@ -724,7 +724,7 @@ const en: Record<string, string> = {
     'login.err.oauth.notConfigured': 'This sign-in provider is not configured on the server.',
     'chat.demo': 'Demo', 'stage.demoData': 'Offline demo data · not persisted',
     /* cmdk + 设置 */
-    'cmdk.placeholder': 'Search cards, lorebooks, plugins…', 'cmdk.empty': 'No matches', 'cmdk.views': 'Views', 'cmdk.panels': 'Panels',
+    'cmdk.placeholder': 'Search chats and panels…', 'cmdk.empty': 'No matches', 'cmdk.emptyHint': 'Only chats and right-panel boards are indexed; cards, lorebooks and plugins live in Studio.', 'cmdk.sessions': 'Chats', 'cmdk.views': 'Views', 'cmdk.panels': 'Panels',
     'st.account': 'Account & Sync', 'st.api': 'API & Connection', 'st.chat': 'Chat & Messages', 'st.appearance': 'Background & CSS',
     'st.plugins': 'Kernel Plugins', 'st.diagnostics': 'Diagnostics & Backup', 'st.about': 'About',
     'st.renderCount': 'Rendered messages', 'st.autoParseThink': 'Auto-parse think',
