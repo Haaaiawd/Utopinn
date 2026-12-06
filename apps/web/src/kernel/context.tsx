@@ -13,6 +13,7 @@ import type {
     NovelChapter, PresetItem, VnData, WorldbookItem,
 } from '../api/mock';
 import type { ActiveModelPointer, ConnectionProfile } from '../api/connection';
+import type { ConnectionReadiness } from '../lib/connectionReadiness';
 import type { ChatSummary, ServerStatus, ViewId } from '../types';
 import type { Contributions, PanelType } from './contributions';
 import type { UiAmbience } from './ambience';
@@ -242,6 +243,7 @@ export interface ShellCtx {
     setActiveModel: (sel: ActiveModelPointer) => void;
     /** 连接配置档案目录(oai_settings.connection_profiles;refreshConnection 水合)。 */
     connProfiles: ConnectionProfile[];
+    connectionReadiness: ConnectionReadiness;
     presets: PresetItem[];
     activePresetId: string;
     /** settings 里仍指向、但当前账号预设列表中不存在的 openai 预设名。

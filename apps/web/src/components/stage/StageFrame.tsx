@@ -30,6 +30,7 @@ import { ApiError, apiGet, apiPost } from '../../api/client';
 import { cardData, charImageUrl, embeddedBookEntriesCount, loadCharDoc, type CardDoc } from '../../api/characters';
 import { listScriptCommands, type ScriptCommandInfo } from '../../api/th';
 import { getSettings } from '../../api/settings';
+import { listModelsFor } from '../../api/connection';
 import { wbStudioFocus } from '../../api/worlds';
 import {
     getQrSet, listQrSets,
@@ -52,6 +53,7 @@ import {
 
 import { diagTraceParams } from '../panels/DiagPanel';
 import { floorsStaleNow } from '../../lib/floorFreshness';
+import { connectionReadinessToken } from '../../lib/connectionReadiness';
 import type { ChatSummary, StageKind } from '../../types';
 
 /** 卡头像兜底链:真图 404 → 内置卡面轮换(data-cover-key 稳定键定面)→ 终降固定卡面(black-cat)。
@@ -773,6 +775,8 @@ function SlashMenu({ onPick, onPickCommand, nav, cmdCount, hi, setHi, filter, in
 function PresetPop({ onClose }: { onClose: () => void }) {
     const { t } = useI18n();
     const s = useShell();
+    const connToken = connectionReadinessToken(s.connectionReadiness.status);
+    const connWarning = s.live && !s.connectionReadiness.ready && s.connectionReadiness.status !== 'legacy';
     const pp = s.presetParams;
     const sliders: { k: 'temp' | 'topP' | 'ctxLen' | 'maxReply'; label: string; min: number; max: number; step: number; fmt: (v: number) => string }[] = [
         { k: 'temp', label: t('param.temp'), min: 0, max: 1.5, step: 0.05, fmt: (v) => v.toFixed(2) },
@@ -804,12 +808,25 @@ function PresetPop({ onClose }: { onClose: () => void }) {
                         <div className="relative min-w-0">
                             <button type="button" className="sh-select-trigger" title={t('panel.preset.model')} onClick={() => s.setOpenDropdown(s.openDropdown === 'model' ? null : 'model')}>
                                 <span className="truncate font-mono-ui text-[11.5px]">
-                                    {s.live ? (s.models.find((m) => m.id === s.activeModel?.modelId && (m.profileId ?? '') === (s.activeModel?.profileId ?? ''))?.short || s.activeModel?.modelId || t('st.conn.noModels')) : t('stage.demoData')}
+                                    {s.live ? (connWarning ? t(`conn.state.${connToken}`) : (s.models.find((m) => m.id === s.activeModel?.modelId && (m.profileId ?? '') === (s.activeModel?.profileId ?? ''))?.short || s.activeModel?.modelId || t('st.conn.noModels'))) : t('stage.demoData')}
                                 </span>
                                 <span className="shrink-0 text-[color:var(--fg-muted)]"><Icon name="chevronDown" size={12} /></span>
                             </button>
                             {s.openDropdown === 'model' && (
                                 <div className="sh-select-menu max-h-60 overflow-y-auto">
+                                    {connWarning && (
+                                        <div className="space-y-2 border-b border-[color:var(--border-hairline)] p-2.5 text-[11px] text-[color:var(--fg-muted)]">
+                                            <div>{t(`conn.guide.${connToken}`)}</div>
+                                            <button
+                                                type="button"
+                                                className="w-full rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium"
+                                                style={{ background: 'var(--brand)', color: 'var(--brand-fg)' }}
+                                                onClick={() => { s.setOpenDropdown(null); onClose(); s.openSettings('api'); }}
+                                            >
+                                                {t('conn.configure')}
+                                            </button>
+                                        </div>
+                                    )}
                                     {s.live && s.models.length > 0 ? s.connProfiles.filter((p) => !p.disabled).map((p) => {
                                         const items = s.models.filter((m) => m.profileId === p.id);
                                         if (!items.length) return null;
@@ -1017,6 +1034,8 @@ export function StageFrame({ children }: { children: ReactNode }) {
     /** 胶囊数字背后的 job —— 点开胶囊直跳该 job 的 trace 页。 */
     const [lastJobId, setLastJobId] = useState<string | null>(null);
     const [loadErr, setLoadErr] = useState<string | null>(null);
+    const [connProbeBusy, setConnProbeBusy] = useState(false);
+    const [connProbeFeedback, setConnProbeFeedback] = useState<{ profileId: string; ok: boolean; text: string } | null>(null);
     /* 楼层岔出在飞锁 + 「跳回该层」一次性请求(seq 重触发,消费在形态体)。 */
     const [forkBusy, setForkBusy] = useState<number | null>(null);
     const [jumpReq, setJumpReq] = useState<{ floor: number; seq: number } | null>(null);
@@ -1033,6 +1052,9 @@ export function StageFrame({ children }: { children: ReactNode }) {
     const sRef = useRef(s);
     sRef.current = s;
     const model = s.models.find((m) => m.id === s.activeModel?.modelId && (m.profileId ?? '') === (s.activeModel?.profileId ?? ''));
+    const connReadiness = s.connectionReadiness;
+    const connToken = connectionReadinessToken(connReadiness.status);
+    const connWarning = s.live && !connReadiness.ready && connReadiness.status !== 'legacy';
     const offline = s.serverStatus === 'offline';
     const streaming = busy && job !== null;
     const groupId = s.chat?.groupId ?? null;
@@ -1530,6 +1552,32 @@ export function StageFrame({ children }: { children: ReactNode }) {
         }
     }, [s, busy, groupDoc, patchFloor, reload, writeBackGroupGeneration, refreshTokens, refreshPanels, t]);
 
+    const connectionGate = useCallback((openSettings = true): boolean => {
+        if (!s.live || s.connectionReadiness.ready || !s.connectionReadiness.blocking) return true;
+        s.hint(t('conn.blocked'), true);
+        if (openSettings) s.openSettings('api');
+        return false;
+    }, [s, t]);
+
+    const probeActiveConnection = useCallback(async () => {
+        const profileId = connReadiness.profile?.id || s.activeModel?.profileId || '';
+        if (!profileId || connProbeBusy) return;
+        setConnProbeBusy(true);
+        setConnProbeFeedback(null);
+        try {
+            const r = await listModelsFor({ profile_id: profileId }, { fresh: true });
+            const detail = r.error
+                ? [r.error, r.upstreamStatus ? `HTTP ${r.upstreamStatus}` : '', r.detail ?? ''].filter(Boolean).join(' · ')
+                : `${r.items.length} models`;
+            setConnProbeFeedback({ profileId, ok: !r.error, text: detail });
+            await s.refreshConnection({ freshModels: true });
+        } catch (e) {
+            setConnProbeFeedback({ profileId, ok: false, text: errText(e) });
+        } finally {
+            setConnProbeBusy(false);
+        }
+    }, [connReadiness.profile?.id, s, connProbeBusy]);
+
     /* ——— 生成写回(legacy save_decision 同构:除 impersonate/quiet 外,
      *     客户端写盘是常路,gen-id/命中末楼 ack 掉 awaiting_ack job,
      *     服务端 15s 兜底 persist 只兜 tab 丢失;aborted 半截文本照写
@@ -1616,6 +1664,7 @@ export function StageFrame({ children }: { children: ReactNode }) {
     const runGenerate = useCallback(async (type: GenerateVerb) => {
         const chat = s.chat;
         if (!chat || busy) return;
+        if (!connectionGate()) return;
         /* 群分支(TASK-062):服务端 groupId 编排路;单路原样。 */
         if (chat.groupId) return runGroupGenerate(type);
         if (s.live && s.missingPresetName) {
@@ -1711,7 +1760,7 @@ export function StageFrame({ children }: { children: ReactNode }) {
             setJob(null);
             setBusy(false);
         }
-    }, [s, busy, patchFloor, reload, writeBackGeneration, runGroupGenerate, refreshTokens, refreshPanels, maybeAutoName, t]);
+    }, [s, busy, connectionGate, patchFloor, reload, writeBackGeneration, runGroupGenerate, refreshTokens, refreshPanels, maybeAutoName, t]);
 
     /* ——— QR/斜杠文本:斜杠指令走真服务端 STscript runner(楼层副作用
      *     env 已落库 → 跑完 reload);非斜杠 = 普通用户输入 ——— */
@@ -1843,6 +1892,7 @@ export function StageFrame({ children }: { children: ReactNode }) {
            普通文本发(「不使用」语义,不是拦截);forceCmd = chip 显式选定命令
            的提交,绕过环境闸 —— 用户明摆着要跑这条命令。 */
         if (v === '/' && slashPrefs.enabled) return;
+        if (!connectionGate()) return;
         setDraft('');
         setMenu('none');
         setPendingCmd(null);
@@ -1876,7 +1926,7 @@ export function StageFrame({ children }: { children: ReactNode }) {
             setBusy(false);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [busy, offline, s, runGenerate, runScript, t, stageKind, slashPrefs.enabled]);
+    }, [busy, offline, s, connectionGate, runGenerate, runScript, t, stageKind, slashPrefs.enabled]);
 
     /* ——— 中止:POST /api/utopinn/jobs/:id/abort(走 api/jobs.ts 面;
      *     服务端中止后 WS 未必回终帧 → settleRef 本地兜底 + 关 socket) ——— */
@@ -2496,6 +2546,47 @@ export function StageFrame({ children }: { children: ReactNode }) {
                         </div>
                     )}
                     <div className="composer-shell mx-auto w-full max-w-[660px] space-y-2.5 rounded-[14px] p-3">
+                        {connWarning && (
+                            <div
+                                data-connection-readiness={connReadiness.status}
+                                className="flex flex-wrap items-center gap-2 rounded-xl border px-2.5 py-2"
+                                style={{
+                                    borderColor: connReadiness.status === 'failed' ? 'var(--status-danger)' : 'var(--status-warn)',
+                                    background: 'var(--bg-surface)',
+                                }}
+                            >
+                                <span className="shrink-0" style={{ color: connReadiness.status === 'failed' ? 'var(--status-danger)' : 'var(--status-warn)' }}>
+                                    <Icon name="warning" size={15} />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                    <div className="text-[12px] font-medium text-[color:var(--fg-primary)]">{t(`conn.state.${connToken}`)}</div>
+                                    <div className="break-words text-[10.5px] leading-4 text-[color:var(--fg-muted)]">
+                                        {connProbeFeedback && connProbeFeedback.profileId === connReadiness.profile?.id && !connProbeFeedback.ok
+                                            ? connProbeFeedback.text
+                                            : t(`conn.guide.${connToken}`)}
+                                    </div>
+                                </div>
+                                {(connReadiness.status === 'untested' || connReadiness.status === 'failed') && connReadiness.credential !== 'none' && (
+                                    <button
+                                        type="button"
+                                        className="h-7 shrink-0 rounded-lg px-2.5 text-[11px] font-medium"
+                                        style={{ background: 'var(--bg-active)', color: 'var(--fg-primary)', opacity: connProbeBusy ? 0.55 : 1 }}
+                                        disabled={connProbeBusy}
+                                        onClick={() => void probeActiveConnection()}
+                                    >
+                                        {connProbeBusy ? t('st.conn.testing') : connReadiness.status === 'failed' ? t('conn.retry') : t('conn.testNow')}
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    className="h-7 shrink-0 rounded-lg px-2.5 text-[11px] font-medium"
+                                    style={{ background: 'var(--brand)', color: 'var(--brand-fg)' }}
+                                    onClick={() => s.openSettings('api')}
+                                >
+                                    {t('conn.configure')}
+                                </button>
+                            </div>
+                        )}
                         <div className="flex items-start gap-2">
                             {/* 命令 chip:菜单选定后命令词锁在 coral 徽上,draft 只剩参数区;
                                 × = 整条丢弃,Esc 还原 `/cmd args` 文本,空参数 Backspace 化回 `/cmd` 重选。 */}
@@ -2638,7 +2729,7 @@ export function StageFrame({ children }: { children: ReactNode }) {
                                     onClick={() => setMenu(menu === 'preset' ? 'none' : 'preset')}
                                     title={t('composer.presetModel')}
                                 >
-                                    <span className="hidden sm:inline">{model?.short ?? t('composer.presetModel')}</span>
+                                    <span className="hidden sm:inline">{connWarning ? t(`conn.state.${connToken}`) : (model?.short ?? t('composer.presetModel'))}</span>
                                     <span className="sm:hidden">{t('composer.presetModelShort')}</span>
                                     <Icon name="chevronDown" size={12} />
                                 </button>
@@ -2658,6 +2749,7 @@ export function StageFrame({ children }: { children: ReactNode }) {
                                         id="btn-send"
                                         type="button"
                                         data-ready={!!composerPayload.trim() || undefined}
+                                        data-connection-state={connReadiness.status}
                                         className="flex h-8 w-8 items-center justify-center rounded-full transition-transform active:scale-90"
                                         style={{ color: composerPayload.trim() ? 'var(--brand)' : 'var(--fg-secondary)', opacity: offline ? 0.35 : 1 }}
                                         onClick={submitDraft}

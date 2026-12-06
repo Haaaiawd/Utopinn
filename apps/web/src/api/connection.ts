@@ -63,8 +63,11 @@ export async function listModels(opts?: { fresh?: boolean; secretId?: string }):
 }
 
 /** POST /api/utopinn/connection/models —— profile/草稿目标的上游清单。 */
-export async function listModelsFor(target: ConnectionProbeTarget): Promise<ModelsResponse> {
-    return apiPost<ModelsResponse>('/api/utopinn/connection/models', target);
+export async function listModelsFor(target: ConnectionProbeTarget, opts?: { fresh?: boolean }): Promise<ModelsResponse> {
+    return apiPost<ModelsResponse>('/api/utopinn/connection/models', {
+        ...target,
+        ...(opts?.fresh ? { fresh: true } : {}),
+    });
 }
 
 /** GET /api/utopinn/connection/profiles —— 缺省触发旧单槽→default 惰性迁移。 */
