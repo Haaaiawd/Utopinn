@@ -1034,8 +1034,8 @@ export function Cmdk() {
                     )}
                     {!sHits.length && !pHits.length && (
                         <div className="px-3 py-4 text-center">
-                            <div className="text-[11.5px] text-[color:var(--fg-muted)]">{t('cmdk.empty')}</div>
-                            <div className="mx-auto max-w-full text-[10.5px] leading-relaxed text-[color:var(--fg-faint)]">{t('cmdk.emptyHint')}</div>
+                            <div className="text-[12px] font-medium text-[color:var(--fg-secondary)]">{t('cmdk.empty')}</div>
+                            <div className="mx-auto max-w-full text-[11px] leading-relaxed text-[color:var(--fg-secondary)]">{t('cmdk.emptyHint')}</div>
                         </div>
                     )}
                 </div>
