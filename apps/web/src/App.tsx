@@ -1422,18 +1422,44 @@ function AuthSplash() {
  * mid-run) gets the standalone split-screen LoginLanding and nothing else:
  * the shell — rail, sidebar, stage, workbench — never enters the DOM, which
  * is what keeps card names / model ids / user data out of body.innerText
- * for unauthenticated visitors. 'unreachable' fails closed into the same
- * landing (the form's own error surfaces honestly if submit can't reach
- * the server).
+ * for unauthenticated visitors. 'unreachable' is a distinct failure state:
+ * it gets the same landing shell with a manual retry, never the credential
+ * form and never the app shell.
  */
+const AUTH_PROBE_TIMEOUT_MS = 10_000;
+
 function AuthGate() {
-    const [phase, setPhase] = useState<'checking' | 'authed' | 'guest'>('checking');
-    useEffect(() => {
-        let dead = false;
-        const onExpired = () => setPhase('guest');
-        window.addEventListener('utopinn:auth-expired', onExpired);
+    const [phase, setPhase] = useState<'checking' | 'authed' | 'guest' | 'unreachable'>('checking');
+    const probeGeneration = useRef(0);
+    const probeTimer = useRef<number | null>(null);
+
+    const clearProbeTimer = useCallback(() => {
+        if (probeTimer.current !== null) {
+            window.clearTimeout(probeTimer.current);
+            probeTimer.current = null;
+        }
+    }, []);
+
+    const settleProbe = useCallback((generation: number) => {
+        if (probeGeneration.current !== generation) return false;
+        /* Invalidate this probe before applying its result. A retry or the
+           timeout may already have superseded it; once superseded, a late
+           resolution must never rewrite the visible state. */
+        probeGeneration.current += 1;
+        clearProbeTimer();
+        return true;
+    }, [clearProbeTimer]);
+
+    const startProbe = useCallback(() => {
+        const generation = ++probeGeneration.current;
+        clearProbeTimer();
+        setPhase('checking');
+        probeTimer.current = window.setTimeout(() => {
+            if (!settleProbe(generation)) return;
+            setPhase('unreachable');
+        }, AUTH_PROBE_TIMEOUT_MS);
         void probeAuthState().then((p) => {
-            if (dead) return;
+            if (!settleProbe(generation)) return;
             // The OAuth callback's server-side redirect always lands on '/'.
             // If the guest arrived on a deep link, LoginGate stashed it in
             // sessionStorage before the hop — restore it by re-targeting this
@@ -1446,12 +1472,28 @@ function AuthGate() {
                     return;
                 }
             }
-            setPhase(p === 'authed' ? 'authed' : 'guest');
+            setPhase(p);
         });
-        return () => { dead = true; window.removeEventListener('utopinn:auth-expired', onExpired); };
-    }, []);
+    }, [clearProbeTimer, settleProbe]);
+
+    useEffect(() => {
+        const onExpired = () => {
+            probeGeneration.current += 1;
+            clearProbeTimer();
+            setPhase('guest');
+        };
+        window.addEventListener('utopinn:auth-expired', onExpired);
+        startProbe();
+        return () => {
+            probeGeneration.current += 1;
+            clearProbeTimer();
+            window.removeEventListener('utopinn:auth-expired', onExpired);
+        };
+    }, [clearProbeTimer, startProbe]);
+
     if (phase === 'authed') return <Shell />;
     if (phase === 'guest') return <LoginLanding />;
+    if (phase === 'unreachable') return <LoginLanding unreachable onRetry={startProbe} />;
     return <AuthSplash />;
 }
 
