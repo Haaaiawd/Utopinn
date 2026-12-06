@@ -2185,7 +2185,7 @@ export function MobileHubView() {
                 <button
                     className="flex w-full items-center justify-between gap-3 rounded-[12px] p-4 text-left transition-transform active:scale-[0.99]"
                     style={{ background: 'var(--bg-surface)', border: '2px solid var(--border-bold)', boxShadow: 'var(--shadow-card)' }}
-                    onClick={() => s.setView('home')}
+                    onClick={() => s.setView('home', true)}
                 >
                     <div className="flex min-w-0 items-center gap-3">
                         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px]" style={{ background: 'var(--bg-active)', color: 'var(--fg-primary)' }}>
