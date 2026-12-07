@@ -397,6 +397,7 @@ function OverviewSection() {
 
     const d = remote.data && !remote.data.forbidden ? remote.data.value : null;
     const cfgSum = useMemo(() => (d?.config ? parseConfigSummary(d.config.content) : null), [d?.config]);
+    const effectiveDataRoot = d?.overview.server.effectiveDataRoot ?? null;
 
     if (remote.error) return <PanelError error={remote.error} onRetry={remote.reload} />;
     if (remote.data?.forbidden) return <AdminForbiddenView />;
@@ -554,11 +555,16 @@ function OverviewSection() {
                                     {t('admin.ov.totalUsed')} {formatBytes(d.overview.totals.storageBytes)}
                                 </span>
                             </div>
-                            <div className="flex items-center justify-between gap-2 border-t border-[color:var(--border-hairline)] pt-2.5 text-[11px] text-[color:var(--fg-secondary)]">
-                                <span className="truncate text-[color:var(--fg-muted)]">
-                                    {t('admin.ov.dataRoot')}: <span className={`${mono} text-[color:var(--fg-primary)]`}>{cfgSum?.dataRoot ?? '—'}</span>
-                                </span>
-                                {cfgSum && <span className={`shrink-0 ${mono} text-[color:var(--fg-faint)]`}>:{cfgSum.port}</span>}
+                            <div className="space-y-1 border-t border-[color:var(--border-hairline)] pt-2.5 text-[11px] text-[color:var(--fg-secondary)]">
+                                <div className="flex items-start justify-between gap-2">
+                                    <span className="min-w-0 flex-1 break-all text-[color:var(--fg-muted)]">
+                                        {t('admin.dataRoot.effective')}: <span className={`${mono} text-[color:var(--fg-primary)]`}>{effectiveDataRoot ?? cfgSum?.dataRoot ?? '—'}</span>
+                                    </span>
+                                    {cfgSum && <span className={`shrink-0 ${mono} text-[color:var(--fg-faint)]`}>:{cfgSum.port}</span>}
+                                </div>
+                                <div className="break-all text-[10.5px] text-[color:var(--fg-faint)]">
+                                    {t('admin.dataRoot.configValue')}: <span className={mono}>{cfgSum?.dataRoot ?? '—'}</span>
+                                </div>
                             </div>
                         </div>
 
@@ -1954,7 +1960,7 @@ function ConfigSection() {
                             <div className="inset-row flex-wrap gap-y-2">
                                 <div className={`flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12px] ${mono}`}>
                                     <span><span className="text-[color:var(--fg-muted)]">port:</span> {summary.port}</span>
-                                    <span><span className="text-[color:var(--fg-muted)]">dataRoot:</span> {summary.dataRoot}</span>
+                                    <span><span className="text-[color:var(--fg-muted)]">{t('admin.dataRoot.configValue')} · dataRoot:</span> {summary.dataRoot}</span>
                                     <span><span className="text-[color:var(--fg-muted)]">storage.mode:</span> {summary.storageMode}</span>
                                     <span><span className="text-[color:var(--fg-muted)]">ipv4/ipv6:</span> {summary.ipv4}/{summary.ipv6}</span>
                                 </div>
