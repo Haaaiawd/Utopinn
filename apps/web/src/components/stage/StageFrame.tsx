@@ -53,6 +53,7 @@ import {
 
 import { diagTraceParams } from '../panels/DiagPanel';
 import { floorsStaleNow } from '../../lib/floorFreshness';
+import { decideComposerSend, dispatchComposerSend } from '../../lib/composerSend';
 import { connectionReadinessToken } from '../../lib/connectionReadiness';
 import type { ChatSummary, StageKind } from '../../types';
 
@@ -1891,40 +1892,53 @@ export function StageFrame({ children }: { children: ReactNode }) {
            总闸关掉(utopinn.slash.enabled='0')→ / 起头不按脚本路由,整条当
            普通文本发(「不使用」语义,不是拦截);forceCmd = chip 显式选定命令
            的提交,绕过环境闸 —— 用户明摆着要跑这条命令。 */
-        if (v === '/' && slashPrefs.enabled) return;
-        if (!connectionGate()) return;
-        setDraft('');
-        setMenu('none');
-        setPendingCmd(null);
-        if (v.startsWith('/') && (slashPrefs.enabled || forceCmd)) {
-            /* token 边界:/continue、/continue <args> 走续写快路径;
-               /continueX 是另一命令名,仍透传服务端吃 error 回执。 */
-            if (/^\/continue(?:\s|$)/i.test(v)) { void runGenerate('continue'); return; }
-            if (!s.live || !s.chat) { s.hint(t('status.stub')); return; }
-            void runScript(v);
+        const composerHandlers = {
+            onUnavailable: () => s.hint(t('panel.feature.unavailable')),
+            onClearDraft: () => setDraft(''),
+            onResetComposer: () => { setMenu('none'); setPendingCmd(null); },
+            onGenerate: (type: 'continue') => void runGenerate(type),
+            onScript: (script: string) => {
+                if (!s.live || !s.chat) { s.hint(t('status.stub')); return; }
+                void runScript(script);
+            },
+            onUserMessage: async (text: string) => {
+                if (!s.live || !s.chat) { s.hint(t('status.stub')); return; }
+                const chat = s.chat;
+                const senderName = s.persona?.name || s.currentUser?.name || s.currentUser?.handle || 'User';
+                const uid = transientRef.current - 1;
+                transientRef.current = uid;
+                setMsgs((prev) => [...prev, { id: uid, role: 'user', name: senderName, content: text, timestamp: Date.now() }]);
+                setBusy(true);
+                try {
+                    /* 群路:用户楼先落(服务端 deriveActivationInput 读它判 isUserInput),
+                       再群编排生成 —— 与单聊同款次序。 */
+                    if (chat.groupId) await appendGroupUserMessage(chat.groupId, chat.chatName, senderName, text);
+                    else await appendUserMessage(chat.charDir, chat.chatName, senderName, text);
+                    setBusy(false);
+                    void runGenerate('normal');
+                } catch (e) {
+                    pushErrorFloor({ code: errCode(e), message: errText(e), retry: { type: 'send', text } });
+                    setBusy(false);
+                }
+            },
+        };
+        /* messenger 无服务端频道/写背面:真实会话只渲「未提供」空态,
+           预演会话同样没有可写回后端;composer 必须在清草稿、斜杠分流、
+           runGenerate/runScript 之前返回 —— 否则会发生模型写回成功
+           但界面永远看不见的隐藏生成。 */
+        const decision = decideComposerSend({
+            text: v,
+            slashEnabled: slashPrefs.enabled,
+            forceCmd,
+            messengerUnavailable: stageKind === 'messenger',
+        });
+        if (decision.kind === 'ignore') return;
+        if (decision.kind === 'unavailable') {
+            await dispatchComposerSend(decision, composerHandlers);
             return;
         }
-        /* messenger 频道面无服务端数据源(未提供)—— 发送一律明说,
-           不暗落看不见的楼层;其余形态离线由 status.stub 拦下(不编回文)。 */
-        if (stageKind === 'messenger') { s.hint(t('panel.feature.unavailable')); return; }
-        if (!s.live || !s.chat) { s.hint(t('status.stub')); return; }
-        const chat = s.chat;
-        const senderName = s.persona?.name || s.currentUser?.name || s.currentUser?.handle || 'User';
-        const uid = transientRef.current - 1;
-        transientRef.current = uid;
-        setMsgs((prev) => [...prev, { id: uid, role: 'user', name: senderName, content: v, timestamp: Date.now() }]);
-        setBusy(true);
-        try {
-            /* 群路:用户楼先落(服务端 deriveActivationInput 读它判 isUserInput),
-               再群编排生成 —— 与单聊同款次序。 */
-            if (chat.groupId) await appendGroupUserMessage(chat.groupId, chat.chatName, senderName, v);
-            else await appendUserMessage(chat.charDir, chat.chatName, senderName, v);
-            setBusy(false);
-            void runGenerate('normal');
-        } catch (e) {
-            pushErrorFloor({ code: errCode(e), message: errText(e), retry: { type: 'send', text: v } });
-            setBusy(false);
-        }
+        if (!connectionGate()) return;
+        await dispatchComposerSend(decision, composerHandlers);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [busy, offline, s, connectionGate, runGenerate, runScript, t, stageKind, slashPrefs.enabled]);
 
