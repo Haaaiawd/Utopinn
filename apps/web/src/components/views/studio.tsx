@@ -405,6 +405,80 @@ function entryTitle(uid: string, e: WorldEntry): string {
 }
 const entryKind = (e: WorldEntry): string => (e.constant ? '常驻' : '关键词');
 
+export type WorldEntryStatusFilter = 'all' | 'enabled' | 'disabled';
+export interface WorldEntryFilter {
+    query: string;
+    status: WorldEntryStatusFilter;
+}
+
+export function clearWorldEntryFilter(): WorldEntryFilter {
+    return { query: '', status: 'all' };
+}
+
+export function worldEntryFilterActive(filter: WorldEntryFilter): boolean {
+    return filter.query.trim() !== '' || filter.status !== 'all';
+}
+
+function worldEntryMatchesFilter(uid: string, entry: WorldEntry, filter: WorldEntryFilter): boolean {
+    if (filter.status === 'enabled' && entry.disable === true) return false;
+    if (filter.status === 'disabled' && entry.disable !== true) return false;
+    const q = filter.query.trim().toLowerCase();
+    if (!q) return true;
+    const haystack = [
+        entryTitle(uid, entry),
+        entry.comment,
+        ...(Array.isArray(entry.key) ? entry.key : []),
+        ...(Array.isArray(entry.keysecondary) ? entry.keysecondary : []),
+    ]
+        .filter((v): v is string => typeof v === 'string')
+        .join('\n')
+        .toLowerCase();
+    return haystack.includes(q);
+}
+
+export function filterWorldEntries(
+    entries: [string, WorldEntry][],
+    filter: WorldEntryFilter,
+): [string, WorldEntry][] {
+    return entries.filter(([uid, entry]) => worldEntryMatchesFilter(uid, entry, filter));
+}
+
+export function worldEntryVisibleInFilter(
+    entries: [string, WorldEntry][],
+    uid: string,
+    filter: WorldEntryFilter,
+): boolean {
+    return entries.some(([id, entry]) => id === uid && worldEntryMatchesFilter(id, entry, filter));
+}
+
+/** 本片不能改 shell.ts 词表(并行切片占用);新文案局部收敛,复用同一 token/控件样式。 */
+const WB_FILTER_COPY = {
+    'zh-CN': {
+        queryPh: '筛选标题或关键词…',
+        queryLabel: '按标题或关键词筛选世界书条目',
+        statusLabel: '按启用状态筛选',
+        all: '全部',
+        enabled: '启用',
+        disabled: '停用',
+        clear: '清除筛选',
+        empty: '没有符合筛选的条目',
+        emptyDesc: '清除筛选后恢复完整列表',
+        selectedFiltered: '当前选中条目不在筛选结果中;继续编辑的仍是这个 UID。',
+    },
+    en: {
+        queryPh: 'Filter by title or keyword…',
+        queryLabel: 'Filter world entries by title or keyword',
+        statusLabel: 'Filter by enabled state',
+        all: 'All',
+        enabled: 'Enabled',
+        disabled: 'Disabled',
+        clear: 'Clear filter',
+        empty: 'No entries match the filter',
+        emptyDesc: 'Clear the filter to restore the full list',
+        selectedFiltered: 'The selected entry is hidden by the current filter; you are still editing the same UID.',
+    },
+} as const;
+
 /* —— 条目编辑面小件(本页专用;样式与 preset/persona 输入同 token 族) —— */
 const wbInput = 'h-8 w-full rounded-lg border border-[color:var(--border-hairline)] bg-[color:var(--bg-canvas)] px-2.5 text-[12.5px] text-[color:var(--fg-primary)] outline-none transition-colors focus:border-[color:var(--border-strong)] disabled:opacity-50';
 
@@ -544,7 +618,8 @@ function WbEntryForm({ draft, patch, disabled }: {
 }
 
 function WorldbookPage() {
-    const { t } = useI18n();
+    const { t, locale } = useI18n();
+    const filterCopy = WB_FILTER_COPY[locale] ?? WB_FILTER_COPY['zh-CN'];
     const s = useShell();
     const worlds = useRemote('worlds', listWorlds);
     const items = useMemo(() => worlds.data?.items ?? [], [worlds.data]);
@@ -578,9 +653,14 @@ function WorldbookPage() {
         : Promise.reject(new Error('no world'))));
     const doc = (docOpt && docOpt.name === curName ? docOpt.doc : docR.data?.doc) ?? null;
     const entries = useMemo(() => Object.entries(doc?.entries ?? {}), [doc]);
+    const [entryFilter, setEntryFilter] = useState<WorldEntryFilter>(() => clearWorldEntryFilter());
+    const filteredEntries = useMemo(() => filterWorldEntries(entries, entryFilter), [entries, entryFilter]);
+    const entryFilterActive = worldEntryFilterActive(entryFilter);
+    const resetEntryFilter = () => setEntryFilter(clearWorldEntryFilter());
     const [selUid, setSelUid] = useState<string | null>(null);
     const selId = selUid && doc?.entries?.[selUid] ? selUid : (entries[0]?.[0] ?? null);
     const selEntry = selId && doc ? doc.entries[selId]! : null;
+    const selectedFiltered = !!(selId && !worldEntryVisibleInFilter(entries, selId, entryFilter));
 
     /* 编辑草稿:挂在选中 uid 上;脏基线 = draftOf(盘上条目)。
      * 显式「保存」才 PUT 整档;结构操作(新建/复制/删除/启停)直写。 */
@@ -864,41 +944,98 @@ function WorldbookPage() {
             {docR.error && <PanelError error={docR.error} onRetry={docR.reload} />}
             {doc && (
                 <div className="grid grid-cols-1 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-12">
-                    {/* 左列:新建 + 条目 + 命中徽标 + 启停直写 */}
-                    <div className="inset-group h-fit lg:col-span-5 lg:h-full lg:min-h-0 lg:overflow-y-auto">
+                    {/* 左列:新建 + 本地定位筛选 + 条目 + 命中徽标 + 启停直写。
+                        筛选控件固定在滚动列表上方;只投影 filteredEntries,原 entries 顺序/引用不动。 */}
+                    <div className="inset-group flex h-fit flex-col lg:col-span-5 lg:h-full lg:min-h-0">
                         <button className="inset-row inset-row-btn w-full !justify-start gap-2" onClick={addEntry} disabled={busyWrite}>
                             <Icon name="plus" size={13} className="shrink-0 text-[color:var(--fg-muted)]" />
                             <span className="text-[12px] font-medium text-[color:var(--fg-secondary)]">{t('studio.world.addEntry')}</span>
                         </button>
-                        {entries.map(([uid, e]) => {
-                            const hitsN = hitMap.get(uid) ?? null;
-                            const rate = hitsN && wiEvents ? Math.round((hitsN / wiEvents) * 100) : null;
-                            const enabled = !e.disable;
-                            return (
-                                <div key={uid} className="inset-row" style={{ background: uid === selId ? 'var(--bg-active)' : 'transparent' }}>
-                                    <button className="min-w-0 flex-1 text-left" onClick={() => pickEntry(uid)}>
-                                        <div className="truncate text-[12.5px] font-medium text-[color:var(--fg-primary)]" style={{ opacity: enabled ? 1 : 0.45 }}>
-                                            {entryTitle(uid, e)}
-                                        </div>
-                                        <div className="mt-0.5 flex items-center gap-2 font-mono-ui text-[10.5px]">
-                                            <span className="text-[color:var(--fg-muted)]">{entryKind(e)} · P{e.order ?? 100}</span>
-                                            {hitsN !== null && (
-                                                <span style={{ color: hitsN === 0 ? 'var(--brand)' : 'var(--fg-secondary)' }}>
-                                                    {hitsN === 0 ? t('studio.world.hitsZero') : `${hitsN}${t('studio.world.hitsUnit')}${rate !== null ? ` (${rate}%)` : ''}`}
-                                                </span>
-                                            )}
-                                        </div>
+                        <div className="border-t border-[color:var(--border-hairline)] px-2.5 py-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                <input
+                                    type="search"
+                                    data-wb-filter-query
+                                    aria-label={filterCopy.queryLabel}
+                                    className={`${wbInput} min-w-[150px] flex-1`}
+                                    placeholder={filterCopy.queryPh}
+                                    value={entryFilter.query}
+                                    onChange={(e) => setEntryFilter((prev) => ({ ...prev, query: e.target.value }))}
+                                />
+                                <select
+                                    data-wb-filter-status
+                                    aria-label={filterCopy.statusLabel}
+                                    className={`${wbInput} w-[88px] cursor-pointer`}
+                                    value={entryFilter.status}
+                                    onChange={(e) => setEntryFilter((prev) => ({ ...prev, status: e.target.value as WorldEntryStatusFilter }))}
+                                >
+                                    <option value="all">{filterCopy.all}</option>
+                                    <option value="enabled">{filterCopy.enabled}</option>
+                                    <option value="disabled">{filterCopy.disabled}</option>
+                                </select>
+                                {entryFilterActive && (
+                                    <button type="button" data-wb-filter-clear className="ghost-btn h-8 shrink-0 rounded-lg px-2 text-[11.5px]" onClick={resetEntryFilter}>
+                                        {filterCopy.clear}
                                     </button>
-                                    <Switch on={enabled} onToggle={() => toggleEntry(uid)} disabled={toggling === uid} />
+                                )}
+                            </div>
+                            <div className="mt-1 px-0.5 font-mono-ui text-[10.5px] text-[color:var(--fg-faint)]" aria-live="polite">
+                                {filteredEntries.length}/{entries.length}{t('studio.world.entriesUnit')}
+                            </div>
+                        </div>
+                        <div className="min-h-0 lg:flex-1 lg:overflow-y-auto">
+                            {filteredEntries.map(([uid, e]) => {
+                                const hitsN = hitMap.get(uid) ?? null;
+                                const rate = hitsN && wiEvents ? Math.round((hitsN / wiEvents) * 100) : null;
+                                const enabled = !e.disable;
+                                return (
+                                    <div key={uid} className="inset-row" style={{ background: uid === selId ? 'var(--bg-active)' : 'transparent' }}>
+                                        <button className="min-w-0 flex-1 text-left" onClick={() => pickEntry(uid)}>
+                                            <div className="truncate text-[12.5px] font-medium text-[color:var(--fg-primary)]" style={{ opacity: enabled ? 1 : 0.45 }}>
+                                                {entryTitle(uid, e)}
+                                            </div>
+                                            <div className="mt-0.5 flex items-center gap-2 font-mono-ui text-[10.5px]">
+                                                <span className="text-[color:var(--fg-muted)]">{entryKind(e)} · P{e.order ?? 100}</span>
+                                                {hitsN !== null && (
+                                                    <span style={{ color: hitsN === 0 ? 'var(--brand)' : 'var(--fg-secondary)' }}>
+                                                        {hitsN === 0 ? t('studio.world.hitsZero') : `${hitsN}${t('studio.world.hitsUnit')}${rate !== null ? ` (${rate}%)` : ''}`}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </button>
+                                        <Switch on={enabled} onToggle={() => toggleEntry(uid)} disabled={toggling === uid} />
+                                    </div>
+                                );
+                            })}
+                            {!filteredEntries.length && (entryFilterActive ? (
+                                <div className="flex min-h-[160px] flex-col items-center justify-center px-5 py-8 text-center">
+                                    <div className="text-[12.5px] font-medium text-[color:var(--fg-primary)]">{filterCopy.empty}</div>
+                                    <div className="mt-1 text-[11.5px] text-[color:var(--fg-muted)]">{filterCopy.emptyDesc}</div>
+                                    <button type="button" data-wb-filter-clear className="ghost-btn mt-3 h-8 rounded-lg px-3 text-[12px]" onClick={resetEntryFilter}>
+                                        {filterCopy.clear}
+                                    </button>
                                 </div>
-                            );
-                        })}
-                        {!entries.length && <PanelEmpty icon="bookOpen">{t('studio.world.emptyEntries')}</PanelEmpty>}
+                            ) : (
+                                !entries.length && <PanelEmpty icon="bookOpen">{t('studio.world.emptyEntries')}</PanelEmpty>
+                            ))}
+                        </div>
                     </div>
                     {/* 右列:结构化条目编辑表单(JSON pre 已收编进字段面) */}
                     <div className="space-y-3 rounded-[12px] p-4 lg:col-span-7 lg:h-full lg:min-h-0 lg:overflow-y-auto" style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-hairline)' }}>
                         {selEntry && curDraft ? (
                             <>
+                                {selectedFiltered && (
+                                    <div
+                                        data-wb-selected-filtered
+                                        className="flex flex-wrap items-center gap-2 rounded-lg px-2.5 py-2 text-[11.5px]"
+                                        style={{ background: 'var(--bg-canvas)', border: '1px solid var(--border-strong)', color: 'var(--fg-secondary)' }}
+                                    >
+                                        <span className="min-w-0 flex-1">#{selId} · {filterCopy.selectedFiltered}</span>
+                                        <button type="button" data-wb-filter-clear className="ghost-btn h-7 shrink-0 rounded-md px-2 text-[11px]" onClick={resetEntryFilter}>
+                                            {filterCopy.clear}
+                                        </button>
+                                    </div>
+                                )}
                                 <div className="flex items-center justify-between gap-2">
                                     <div className="flex min-w-0 items-center gap-2">
                                         <span className="shrink-0 font-mono-ui text-[11px] text-[color:var(--fg-faint)]">#{selId}</span>
