@@ -122,6 +122,29 @@ async function readForbiddenWithoutPath(res, forbiddenPath, label) {
     assert.ok(!body.includes(forbiddenPath), `${label} response must not contain the effective data root`);
 }
 
+function createIsolatedServerCheckout(root) {
+    fs.mkdirSync(root, { recursive: true });
+    fs.copyFileSync(path.join(serverDir, 'server.js'), path.join(root, 'server.js'));
+    for (const entry of ['default', 'node_modules', 'plugins', 'plugins.js', 'public', 'package.json', 'webpack.config.js']) {
+        const source = path.join(serverDir, entry);
+        if (fs.existsSync(source)) fs.symlinkSync(source, path.join(root, entry));
+    }
+    fs.mkdirSync(path.join(root, 'backups'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'src'));
+    for (const entry of fs.readdirSync(path.join(serverDir, 'src'))) {
+        const source = path.join(serverDir, 'src', entry);
+        const target = path.join(root, 'src', entry);
+        if (entry === 'server-directory.js') {
+            // The bootstrap copy must be physical: serverDirectory is derived
+            // from this module's location, while every other import may resolve
+            // back to the real source tree through symlinks.
+            fs.copyFileSync(source, target);
+        } else {
+            fs.symlinkSync(source, target);
+        }
+    }
+}
+
 test('admin overview reports the effective --dataRoot while config stays configured and non-admins get no path', async () => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'uto-b13-overview-'));
     const configPath = path.join(scratch, 'config.yaml');
@@ -185,6 +208,66 @@ test('admin overview reports the effective --dataRoot while config stays configu
         const guest = await new Session(base).init();
         await readForbiddenWithoutPath(await guest.post('/api/users/overview'), effectiveDataRoot, 'guest overview');
         await readForbiddenWithoutPath(await guest.post('/api/users/config/get'), effectiveDataRoot, 'guest config/get');
+    } catch (error) {
+        error.message += `\n--- server log ---\n${serverLog.slice(-3000)}`;
+        throw error;
+    } finally {
+        child.kill('SIGTERM');
+        await new Promise(resolve => setTimeout(resolve, 500));
+        if (child.exitCode === null) child.kill('SIGKILL');
+        fs.rmSync(scratch, { recursive: true, force: true });
+    }
+});
+
+test('empty LUKER_DATA_ROOT overview matches the account storage root at the server cwd', async () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'uto-b13-empty-root-'));
+    const isolatedServerDir = path.join(scratch, 'server-checkout');
+    createIsolatedServerCheckout(isolatedServerDir);
+    const expectedEffectiveRoot = fs.realpathSync(isolatedServerDir);
+    const accountStorageDir = path.join(expectedEffectiveRoot, '_storage');
+    const configPath = path.join(scratch, 'config.yaml');
+    fs.writeFileSync(configPath, 'dataRoot: ./configured-but-unused\nenableUserAccounts: true\nlisten: false\nbrowserLaunch:\n  enabled: false\n', 'utf8');
+
+    seedUser(expectedEffectiveRoot, userRecord({ handle: 'empty-root-admin', password: 'admin-pass-empty-b13', admin: true }));
+    assert.ok(fs.existsSync(accountStorageDir), 'seeded account storage must exist only at the isolated server cwd');
+
+    const port = await reservePort();
+    const env = { ...process.env, LUKER_SKIP_WEBPACK: '1' };
+    for (const key of Object.keys(env)) {
+        if (/^(SILLYTAVERN_|LUKER_)/.test(key) && key !== 'LUKER_SKIP_WEBPACK') delete env[key];
+    }
+    env.LUKER_DATA_ROOT = '';
+    const child = spawn(process.execPath, [
+        'server.js',
+        '--port', String(port),
+        '--configPath', configPath,
+        '--listen=false',
+        '--whitelist=127.0.0.1',
+    ], {
+        cwd: isolatedServerDir,
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let serverLog = '';
+    child.stdout.on('data', chunk => { serverLog += String(chunk); });
+    child.stderr.on('data', chunk => { serverLog += String(chunk); });
+
+    const base = `http://127.0.0.1:${port}`;
+    try {
+        await waitReady(base, child);
+
+        const admin = await new Session(base).init();
+        // Login can only succeed if the storage engine read the account file
+        // seeded in <isolated server cwd>/_storage; neither config's dataRoot
+        // nor the fallback ./data contains this user.
+        await admin.login('empty-root-admin', 'admin-pass-empty-b13');
+        const overviewRes = await admin.post('/api/users/overview');
+        const overviewText = await overviewRes.text();
+        assert.equal(overviewRes.status, 200, `admin overview failed: ${overviewText}`);
+        const overview = JSON.parse(overviewText);
+        assert.equal(overview.server?.effectiveDataRoot, path.dirname(accountStorageDir));
+        assert.equal(overview.server?.effectiveDataRoot, expectedEffectiveRoot);
+        assert.notEqual(overview.server?.effectiveDataRoot, path.join(expectedEffectiveRoot, 'data'));
     } catch (error) {
         error.message += `\n--- server log ---\n${serverLog.slice(-3000)}`;
         throw error;

@@ -374,7 +374,7 @@ router.post('/overview', requireAdminMiddleware, async (_request, response) => {
                 platform: process.platform,
                 uptimeSec: Math.floor(process.uptime()),
                 now: Date.now(),
-                effectiveDataRoot: path.resolve(String(globalThis.DATA_ROOT || './data')),
+                effectiveDataRoot: path.resolve(String(globalThis.DATA_ROOT ?? './data')),
             },
             totals,
             settings: adminSettings,
