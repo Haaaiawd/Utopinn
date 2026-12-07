@@ -1,6 +1,7 @@
 // feature:shell — 壳级词条(top chrome/账户 dock/工作台/设置/cmdk/移动壳)。
 // 不注册表面;词条归壳域,域词条归各 feature。
 import type { Feature } from '../kernel/kernel';
+import type { ChatStage } from '../api/chats';
 
 const zh: Record<string, string> = {
     'app.name': 'Utopinn',
@@ -424,6 +425,11 @@ const zh: Record<string, string> = {
     'ov.char.first': '首条消息', 'ov.char.world': '绑定世界书', 'ov.char.bookEmbedded': '内嵌书',
     'ov.char.worldNone': '未绑定', 'ov.char.ext': 'extensions(JSON)', 'ov.char.loading': '读取中…',
     'ov.newChat.title': '选张卡开新会话', 'ov.newChat.empty': '还没有卡面', 'ov.newChat.import': '去导入',
+    'ov.newChat.stageTitle': '选择新会话形态', 'ov.newChat.back': '返回选卡', 'ov.newChat.selectedCard': '已选卡面',
+    'ov.newChat.stageHint': '只在创建时生效;旧会话不提供形态切换。', 'ov.newChat.create': '创建会话', 'ov.newChat.creating': '创建中…',
+    'ov.newChat.createFailed': '创建失败', 'ov.newChat.inFlight': '这张卡已有创建中的会话',
+    'ov.newChat.stageDesc.chat': '默认 · 直接开聊', 'ov.newChat.stageDesc.novel': '章节阅读与续写', 'ov.newChat.stageDesc.theater': '场景台词演出',
+    'ov.newChat.messengerState': '预览 · 暂不支持发送',
     'ov.char.saved': '角色卡已保存', 'ov.char.saveFailed': '角色卡保存失败',
     /* 设置·连接段 */
     'st.conn.source': '来源', 'st.conn.basePh': '留空使用官方默认端点,或填反代 https://…/v1', 'st.conn.test': '测试连接',
@@ -947,6 +953,11 @@ const en: Record<string, string> = {
     'ov.char.first': 'First message', 'ov.char.world': 'Bound lorebook', 'ov.char.bookEmbedded': 'Embedded book',
     'ov.char.worldNone': 'Not bound', 'ov.char.ext': 'extensions (JSON)', 'ov.char.loading': 'Loading…',
     'ov.newChat.title': 'New chat — pick a card', 'ov.newChat.empty': 'No cards yet', 'ov.newChat.import': 'Import a card',
+    'ov.newChat.stageTitle': 'Choose the new chat stage', 'ov.newChat.back': 'Back to cards', 'ov.newChat.selectedCard': 'Selected card',
+    'ov.newChat.stageHint': 'Applied only at creation; existing chats do not offer stage switching.', 'ov.newChat.create': 'Create chat', 'ov.newChat.creating': 'Creating…',
+    'ov.newChat.createFailed': 'Creation failed', 'ov.newChat.inFlight': 'A chat is already being created for this card',
+    'ov.newChat.stageDesc.chat': 'Default · start chatting', 'ov.newChat.stageDesc.novel': 'Chaptered reading & writing', 'ov.newChat.stageDesc.theater': 'Scene & line performance',
+    'ov.newChat.messengerState': 'Preview · sending unavailable',
     'ov.char.saved': 'Card saved', 'ov.char.saveFailed': 'Failed to save card',
     /* 设置·连接段 */
     'st.conn.source': 'Source', 'st.conn.basePh': 'Leave blank for default endpoint, or enter reverse proxy https://…/v1', 'st.conn.test': 'Test connection',
@@ -1044,6 +1055,76 @@ const en: Record<string, string> = {
     'conn.blocked': 'Connection not ready — draft preserved; finish configuration and probing first',
     'conn.probe.success': 'Connection ready', 'conn.probe.failed': 'Connection probe failed',
 };
+
+export type SendableNewChatStage = Exclude<ChatStage, 'messenger'>;
+export interface NewChatStageOption {
+    value: ChatStage;
+    selectable: boolean;
+}
+export const NEW_CHAT_STAGE_OPTIONS: readonly NewChatStageOption[] = [
+    { value: 'chat', selectable: true },
+    { value: 'novel', selectable: true },
+    { value: 'theater', selectable: true },
+    { value: 'messenger', selectable: false },
+];
+export interface NewChatCreateRequest {
+    charDir: string;
+    stage: SendableNewChatStage;
+}
+export interface NewChatPickerState {
+    charDir: string | null;
+    stage: SendableNewChatStage;
+    busy: boolean;
+    error: string | null;
+    created: boolean;
+    createRequest: NewChatCreateRequest | null;
+}
+export type NewChatPickerEvent =
+    | { type: 'open' | 'cancel' | 'back' }
+    | { type: 'select-card'; charDir: string }
+    | { type: 'select-stage'; stage: ChatStage }
+    | { type: 'submit' }
+    | { type: 'create-success' }
+    | { type: 'create-failure'; error: string };
+
+export function initialNewChatPickerState(): NewChatPickerState {
+    return { charDir: null, stage: 'chat', busy: false, error: null, created: false, createRequest: null };
+}
+
+export function transitionNewChatPicker(state: NewChatPickerState, event: NewChatPickerEvent): {
+    state: NewChatPickerState;
+    create: NewChatCreateRequest | null;
+} {
+    const none = { state, create: null };
+    switch (event.type) {
+        case 'open':
+        case 'cancel':
+            return { state: initialNewChatPickerState(), create: null };
+        case 'back':
+            return state.busy ? none : { state: initialNewChatPickerState(), create: null };
+        case 'select-card':
+            if (state.busy) return none;
+            return {
+                state: { ...initialNewChatPickerState(), charDir: event.charDir },
+                create: null,
+            };
+        case 'select-stage':
+            if (state.busy || state.created || event.stage === 'messenger') return none;
+            return { state: { ...state, stage: event.stage, error: null }, create: null };
+        case 'submit': {
+            if (!state.charDir || state.busy || state.created) return none;
+            const create = { charDir: state.charDir, stage: state.stage };
+            return {
+                state: { ...state, busy: true, error: null, createRequest: create },
+                create,
+            };
+        }
+        case 'create-success':
+            return { state: { ...state, busy: false, created: true, createRequest: null }, create: null };
+        case 'create-failure':
+            return { state: { ...state, busy: false, created: false, error: event.error, createRequest: null }, create: null };
+    }
+}
 
 export const shellFeature: Feature = {
     name: 'shell',

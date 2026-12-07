@@ -44,6 +44,10 @@ import { PluginsSections, useServerPlugins } from '../views/plugins';
 import { useViewportInset, readVvKbdPx } from '../../lib/useViewportInset';
 import { resolveSheetSnap, sheetDragHeight, resolveKbdFloatAction, isEditableField, focusInsideFloat } from '../../lib/mobileShell';
 import { PROFILE_SECRET_POOL, connectionReadinessToken, resolveConnectionReadiness } from '../../lib/connectionReadiness';
+import {
+    NEW_CHAT_STAGE_OPTIONS, initialNewChatPickerState, transitionNewChatPicker,
+    type NewChatCreateRequest, type NewChatPickerEvent,
+} from '../../features/shell';
 
 const mono = 'font-mono-ui';
 const inputCls = 'w-full rounded-lg px-2.5 text-[12px] outline-none';
@@ -741,17 +745,66 @@ function CharEditorModal({ mobile }: { mobile?: boolean }) {
 
 /* ------------------------------------------------------------------ */
 /* NewChatModal —— 新会话卡选择:newChat() 未指定卡时由 overlayBus 开。     */
-/* 点卡 → close + s.newChat(dir)(自动 ST 风格命名直建,不再 window.prompt)。*/
+/* 点卡先定卡,再在同一层选择新会话舞台;取消/返回不触创建。                  */
 /* ------------------------------------------------------------------ */
 
 function NewChatModal({ mobile }: { mobile?: boolean }) {
     const { t } = useI18n();
     const s = useShell();
     const ov = useOverlay();
+    const [picker, setPicker] = useState(initialNewChatPickerState);
+    const pickerRef = useRef(picker);
+    const stageGroupRef = useRef<HTMLDivElement>(null);
+
+    const createPickedChat = (create: NewChatCreateRequest) => {
+        void s.newChat(create.charDir, {
+            stage: create.stage,
+            onError: (message) => apply({ type: 'create-failure', error: message }),
+        })
+            .then((ok) => {
+                if (!ok) return;
+                apply({ type: 'create-success' });
+                closeNewChatModal();
+            })
+            .catch((e) => apply({ type: 'create-failure', error: e instanceof Error ? e.message : String(e) }));
+    };
+    const apply = (event: NewChatPickerEvent) => {
+        const next = transitionNewChatPicker(pickerRef.current, event);
+        pickerRef.current = next.state;
+        setPicker(next.state);
+        if (next.create) createPickedChat(next.create);
+    };
+
+    useEffect(() => {
+        if (!ov.newChatOpen) return;
+        const reset = initialNewChatPickerState();
+        pickerRef.current = reset;
+        setPicker(reset);
+    }, [ov.newChatOpen]);
+
+    useEffect(() => {
+        if (!ov.newChatOpen) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape') return;
+            e.preventDefault();
+            closeNewChatModal();
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [ov.newChatOpen]);
+
+    useEffect(() => {
+        if (!ov.newChatOpen || !picker.charDir) return;
+        const id = window.requestAnimationFrame(() => {
+            stageGroupRef.current?.querySelector<HTMLInputElement>('input[type="radio"]:not(:disabled)')?.focus();
+        });
+        return () => window.cancelAnimationFrame(id);
+    }, [ov.newChatOpen, picker.charDir]);
+
     if (!ov.newChatOpen) return null;
     const cards = [...s.cards.values()].filter((c) => c.readable !== false);
     const chatCount = (dir: string) => s.chats.filter((c) => c.charDir === dir).length;
-    const pick = (dir: string) => { closeNewChatModal(); s.newChat(dir); };
+    const selectedCard = picker.charDir ? cards.find((c) => c.charDir === picker.charDir) : undefined;
 
     return (
         <div
@@ -767,8 +820,12 @@ function NewChatModal({ mobile }: { mobile?: boolean }) {
                 onClick={(e) => e.stopPropagation()}
             >
                 <div className="flex h-12 shrink-0 items-center justify-between border-b border-[color:var(--border-hairline)] px-4">
-                    <span className="heading-tight text-[14px] font-medium text-[color:var(--fg-primary)]">{t('ov.newChat.title')}</span>
-                    <button className="ghost-btn h-7 w-7" onClick={closeNewChatModal}><Icon name="x" size={14} /></button>
+                    <span className="heading-tight text-[14px] font-medium text-[color:var(--fg-primary)]">
+                        {t(selectedCard ? 'ov.newChat.stageTitle' : 'ov.newChat.title')}
+                    </span>
+                    <button className="ghost-btn h-7 w-7" onClick={closeNewChatModal} aria-label={t('wb.close')}>
+                        <Icon name="x" size={14} />
+                    </button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto p-4">
                     {cards.length === 0 ? (
@@ -782,10 +839,92 @@ function NewChatModal({ mobile }: { mobile?: boolean }) {
                                 {t('ov.newChat.import')}
                             </button>
                         </div>
+                    ) : selectedCard ? (
+                        <div className="flex min-h-full flex-col">
+                            <button
+                                type="button"
+                                className="flex h-8 w-fit items-center gap-1.5 rounded-lg px-2 text-[12px] text-[color:var(--fg-secondary)] transition-colors hover:bg-[color:var(--bg-surface)] hover:text-[color:var(--fg-primary)] disabled:opacity-45"
+                                onClick={() => apply({ type: 'back' })}
+                                disabled={picker.busy}
+                            >
+                                <Icon name="chevronLeft" size={13} />{t('ov.newChat.back')}
+                            </button>
+                            <div className="mt-3 flex items-center gap-3 rounded-xl border p-3" style={{ borderColor: 'var(--border-hairline)', background: 'var(--bg-surface)' }}>
+                                <img
+                                    src={selectedCard.avatar ? charImageUrl(selectedCard.avatar) : builtinCoverSrc(selectedCard.charDir || selectedCard.name)}
+                                    alt=""
+                                    data-cover-key={selectedCard.charDir || selectedCard.name}
+                                    onError={charImgFallback}
+                                    className="h-14 w-10 shrink-0 rounded-lg object-cover"
+                                />
+                                <div className="min-w-0">
+                                    <div className="text-[10.5px] font-medium uppercase tracking-wide text-[color:var(--fg-muted)]">{t('ov.newChat.selectedCard')}</div>
+                                    <div className="mt-0.5 text-[13.5px] font-medium text-[color:var(--fg-primary)]">{selectedCard.name || selectedCard.charDir}</div>
+                                    <div className="mt-0.5 break-all text-[11px] text-[color:var(--fg-muted)]">{selectedCard.fileName}</div>
+                                </div>
+                            </div>
+                            <div className="mt-5">
+                                <div className="text-[12px] leading-relaxed text-[color:var(--fg-secondary)]">{t('ov.newChat.stageHint')}</div>
+                                <div
+                                    ref={stageGroupRef}
+                                    role="radiogroup"
+                                    aria-label={t('ov.newChat.stageTitle')}
+                                    className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4"
+                                >
+                                    {NEW_CHAT_STAGE_OPTIONS.map((opt) => {
+                                        const active = picker.stage === opt.value;
+                                        const disabled = picker.busy || !opt.selectable;
+                                        return (
+                                            <label key={opt.value} className="min-w-0">
+                                                <input
+                                                    type="radio"
+                                                    name={mobile ? 'new-chat-stage-mobile' : 'new-chat-stage-desktop'}
+                                                    className="peer sr-only"
+                                                    checked={active}
+                                                    disabled={disabled}
+                                                    onChange={() => apply({ type: 'select-stage', stage: opt.value })}
+                                                />
+                                                <span
+                                                    className={`flex min-h-[68px] flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2 text-center transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-ring/40 ${opt.selectable ? 'cursor-pointer hover:border-[color:var(--border-strong)]' : 'cursor-not-allowed border-dashed opacity-80'}`}
+                                                    style={{
+                                                        borderColor: active ? 'var(--brand)' : 'var(--border-hairline)',
+                                                        background: active ? 'var(--bg-active)' : 'var(--bg-surface)',
+                                                    }}
+                                                >
+                                                    <span className="text-[12.5px] font-medium leading-tight text-[color:var(--fg-primary)]">{t(`stage.label.${opt.value}`)}</span>
+                                                    <span
+                                                        className="text-[10.5px] leading-tight"
+                                                        style={{ color: opt.value === 'messenger' ? 'var(--status-warn)' : 'var(--fg-muted)' }}
+                                                    >
+                                                        {t(opt.value === 'messenger' ? 'ov.newChat.messengerState' : `ov.newChat.stageDesc.${opt.value}`)}
+                                                    </span>
+                                                </span>
+                                            </label>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                            {picker.error && (
+                                <div className="mt-4 rounded-xl border px-3 py-2 text-[12px] leading-relaxed" role="alert" style={{ borderColor: 'var(--status-danger)', background: 'var(--bg-surface)', color: 'var(--status-danger)' }}>
+                                    {t('ov.newChat.createFailed')}: {picker.error}
+                                </div>
+                            )}
+                            <div className="mt-auto flex flex-col gap-3 pt-5 sm:flex-row sm:items-center sm:justify-end">
+                                <button
+                                    type="button"
+                                    className="h-9 w-full rounded-lg px-4 text-[12.5px] font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55 sm:w-auto"
+                                    style={{ background: 'var(--brand)', color: 'var(--brand-fg)' }}
+                                    disabled={picker.busy}
+                                    onClick={() => apply({ type: 'submit' })}
+                                >
+                                    {t(picker.busy ? 'ov.newChat.creating' : 'ov.newChat.create')}
+                                </button>
+                            </div>
+                        </div>
                     ) : (
                         <CardMasonry className="lg:columns-3">
                             {cards.map((c) => (
-                                <CardTile key={c.charDir} card={c} chatCount={chatCount(c.charDir)} onOpen={() => pick(c.charDir)} />
+                                <CardTile key={c.charDir} card={c} chatCount={chatCount(c.charDir)} onOpen={() => apply({ type: 'select-card', charDir: c.charDir })} />
                             ))}
                         </CardMasonry>
                     )}

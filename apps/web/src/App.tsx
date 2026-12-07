@@ -36,7 +36,7 @@ import { TooltipProvider } from './components/ui/tooltip';
 import {
     clampFloatRect, DEFAULT_FLOAT_RECT,
     ShellProvider, useContribs, useShell,
-    type ChatSettings, type FloatRect, type PresetParams, type SheetSnap, type ShellCtx,
+    type ChatSettings, type FloatRect, type NewChatOptions, type PresetParams, type SheetSnap, type ShellCtx,
     type StageData, type StBackground, type VpMode,
 } from './kernel/context';
 import {
@@ -945,24 +945,44 @@ function Shell() {
 
     /* 会话名沿用 ST 默认格式 YYYY-M-D @HHh MMm SSs —— 自动命名,
        不再走 window.prompt;未指定卡时弹卡选择模态(NewChatModal)。 */
-    const createChatFor = useCallback((targetDir: string) => {
-        if (chatCreateInFlightRef.current.has(targetDir)) return;
+    const createChatFor = useCallback(async (targetDir: string, opts?: NewChatOptions): Promise<boolean> => {
+        const fail = (message: string) => {
+            if (opts?.onError) opts.onError(message);
+            else showHint(t('chat.send.failed') + ': ' + message);
+            return false;
+        };
+        if (chatCreateInFlightRef.current.has(targetDir)) {
+            if (opts?.onError) return fail(t('ov.newChat.inFlight'));
+            return false;
+        }
         chatCreateInFlightRef.current.add(targetDir);
         const now = new Date();
         const pad = (n: number) => String(n).padStart(2, '0');
         const name = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()} @${pad(now.getHours())}h ${pad(now.getMinutes())}m ${pad(now.getSeconds())}s`;
-        void createChat(targetDir, name)
-            .then(() => refreshChats())
-            .then(() => { markWbSwitch(); setActiveChat(`${targetDir}/${name}`); })
-            .then(() => setView('chat'))
-            .catch((e) => showHint(t('chat.send.failed') + ': ' + (e instanceof Error ? e.message : e)))
-            .finally(() => chatCreateInFlightRef.current.delete(targetDir));
+        try {
+            await createChat(targetDir, name, { stage: opts?.stage });
+            await refreshChats();
+            markWbSwitch();
+            setActiveChat(`${targetDir}/${name}`);
+            setView('chat');
+            return true;
+        } catch (e) {
+            return fail(e instanceof Error ? e.message : String(e));
+        } finally {
+            chatCreateInFlightRef.current.delete(targetDir);
+        }
     }, [refreshChats, showHint, t, markWbSwitch]);
 
-    const onNewChat = useCallback((charDir?: string) => {
-        if (serverStatus !== 'online') { setView('chat'); showHint(t('status.stub')); return; }
-        if (!charDir) { openNewChatModal(); return; }
-        createChatFor(charDir);
+    const onNewChat = useCallback((charDir?: string, opts?: NewChatOptions): Promise<boolean> => {
+        if (serverStatus !== 'online') {
+            setView('chat');
+            const message = t('status.stub');
+            if (opts?.onError) opts.onError(message);
+            else showHint(message);
+            return Promise.resolve(false);
+        }
+        if (!charDir) { openNewChatModal(); return Promise.resolve(false); }
+        return createChatFor(charDir, opts);
     }, [serverStatus, createChatFor, showHint, t]);
 
     /* 置顶切换 —— accountStorage.pinnedChats 浅合并写回(ST wire {file_name,avatar};

@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import type { CurrentUser } from '../api/account';
 import type { CardItem } from '../api/characters';
 import type { ImportDraft } from '../api/import';
+import type { ChatStage } from '../api/chats';
 import type { ActivePersona, PersonaItem } from '../api/personas';
 import type { PresetDocument } from '../api/presets';
 import type {
@@ -81,6 +82,11 @@ export interface StageData {
     vn: VnData;
 }
 
+export interface NewChatOptions {
+    stage?: ChatStage;
+    onError?: (message: string) => void;
+}
+
 export interface ShellCtx {
     registry: Registry;
 
@@ -102,7 +108,7 @@ export interface ShellCtx {
     charDir: string | null;
     /** 打开某卡的角色页(视图切 'char',会话选择不变 —— 页内选会话才落聊天)。 */
     openChar: (charDir: string) => void;
-    newChat: (charDir?: string) => void;
+    newChat: (charDir?: string, opts?: NewChatOptions) => Promise<boolean>;
     /** 行内重命名提交 —— newName 为最终名;实现侧 trim/同名贵任由调用方先行。 */
     renameChat: (c: ChatSummary, newName: string) => void;
     deleteChat: (c: ChatSummary) => void;
