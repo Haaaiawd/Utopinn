@@ -360,6 +360,36 @@ const NOVEL_CHAPTERS_NS = 'chapters';
  * 不因打个存档点过期)、rename 随档迁移(captureChatMove)、删会话级联。
  */
 const CHAT_BOOKMARKS_NS = 'bookmarks';
+
+/* B05:会话舞台标识是持久化元数据,不是渲染层猜测。值域只承认四种;
+   缺失/非法在投影与新建写入两路都回落 chat,旧 JSONL 不因读取被改写。 */
+const CHAT_STAGE_VALUES = new Set(['chat', 'novel', 'messenger', 'theater']);
+const CHAT_INFO_CACHE_MAX_ENTRIES = 500;
+const CHAT_INFO_READ_CONCURRENCY = 8;
+
+function normalizeChatStage(value) {
+    return typeof value === 'string' && CHAT_STAGE_VALUES.has(value) ? value : 'chat';
+}
+
+function withControlledChatStage(metadata) {
+    const base = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? { ...metadata } : {};
+    base.stage = normalizeChatStage(base.stage);
+    return base;
+}
+
+async function mapWithConcurrency(items, limit, fn) {
+    const out = new Array(items.length);
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+        while (true) {
+            const index = cursor++;
+            if (index >= items.length) return;
+            out[index] = await fn(items[index], index);
+        }
+    });
+    await Promise.all(workers);
+    return out;
+}
 /** 书签名展示上限(字节);fork 复合名预算留 ·NN 后缀余量。 */
 const BOOKMARK_NAME_MAX_BYTES = 80;
 const FORK_NAME_MAX_BYTES = 120;
@@ -766,6 +796,37 @@ export function apply(ctx) {
     // 角色列表浅字段索引:apply() 闭包内,reload/dispose 随之清(插件契约)。
     const cardListCache = createCardListCache();
 
+    /* 单聊摘要缓存:listResources 已给出更新版本(updatedAt/createdAt),
+       用它作版本键;未变会话刷新不重复经 repo.getInfo 读完整 JSONL。
+       上限两道:LRU 500 条防内存无界,缺载并发 8 防大文件 I/O 风暴。 */
+    const chatInfoCache = new Map();
+    const chatInfoCacheKey = (handle, charDir, name) => `${handle}\u0000${charDir}\u0000${name}`;
+    const chatInfoVersion = (entry) => {
+        if (!Number.isFinite(entry?.updatedAt)) return null;
+        return `${entry.updatedAt}:${Number.isFinite(entry?.createdAt) ? entry.createdAt : ''}`;
+    };
+    const readChatInfoForList = async (repo, handle, charDir, entry) => {
+        const name = entry?.key?.name;
+        const version = chatInfoVersion(entry);
+        if (!name || !version) return repo.getInfo(handle, charDir, name);
+        const key = chatInfoCacheKey(handle, charDir, name);
+        const hit = chatInfoCache.get(key);
+        if (hit && hit.version === version) {
+            chatInfoCache.delete(key);
+            chatInfoCache.set(key, hit);
+            return hit.info;
+        }
+        const info = await repo.getInfo(handle, charDir, name);
+        if (info) {
+            chatInfoCache.delete(key);
+            chatInfoCache.set(key, { version, info });
+            while (chatInfoCache.size > CHAT_INFO_CACHE_MAX_ENTRIES) {
+                chatInfoCache.delete(chatInfoCache.keys().next().value);
+            }
+        }
+        return info;
+    };
+
     /**
      * 收集一个卡目录的候选 charDir:每个 stem 把 png/webp/json 候选档全部记入
      * 指纹(loadCharacterDoc 坏档 fallthrough,只看承载档会漏失效);
@@ -933,18 +994,23 @@ export function apply(ctx) {
             const repo = getChatRepo();
             const entries = await repo.listForCharacter(handle, charDir, { orderBy: 'name' });
 
-            const infos = await Promise.all(entries.map((entry) => repo.getInfo(handle, charDir, entry.key.name)));
-            const items = infos.filter(Boolean).map((info) => ({
-                name: info.name,
-                fileName: `${info.name}.jsonl`,
-                messageCount: info.messageCount,
-                byteSize: info.byteSize,
-                lastMessage: info.lastMessage,
-                chatMetadata: info.chatMetadata,
-                updatedAt: info.updatedAt,
-                createdAt: info.createdAt,
-                integrity: info.integrity,
-            }));
+            const infos = await mapWithConcurrency(entries, CHAT_INFO_READ_CONCURRENCY,
+                (entry) => readChatInfoForList(repo, handle, charDir, entry));
+            const items = infos.filter(Boolean).map((info) => {
+                const chatMetadata = withControlledChatStage(info.chatMetadata);
+                return {
+                    name: info.name,
+                    fileName: `${info.name}.jsonl`,
+                    messageCount: info.messageCount,
+                    byteSize: info.byteSize,
+                    lastMessage: info.lastMessage,
+                    chatMetadata,
+                    stage: chatMetadata.stage,
+                    updatedAt: info.updatedAt,
+                    createdAt: info.createdAt,
+                    integrity: info.integrity,
+                };
+            });
             return response.send({ items, total: items.length });
         } catch (error) {
             return sendError(response, error, 'utopinn/chats list');
@@ -2585,6 +2651,7 @@ export function apply(ctx) {
             if (typeof headerDoc.chat_metadata !== 'object' || headerDoc.chat_metadata === null || Array.isArray(headerDoc.chat_metadata)) {
                 headerDoc.chat_metadata = {};
             }
+            headerDoc.chat_metadata = withControlledChatStage(headerDoc.chat_metadata);
             const seed = await greetingFloorsForNewChat(request, charDir, chatName, headerDoc.chat_metadata);
             warnVolatileGreetingWrites(seed.variableWrites, charDir, chatName);
             const { integrity } = await repo.save(handle, charDir, chatName, headerDoc, seed.floors);
@@ -2664,9 +2731,9 @@ export function apply(ctx) {
 
             // legacy「缺失即建」:首写/吞楼层依赖——create + autoInit settle
             if (!existing) {
-                const header = createChatHeader(
+                const header = createChatHeader(withControlledChatStage(
                     body.chat_metadata && typeof body.chat_metadata === 'object' && !Array.isArray(body.chat_metadata)
-                        ? body.chat_metadata : {});
+                        ? body.chat_metadata : {}));
                 // TASK-059 开场问候播种:卡 first_mes 落 body[0](swipe 组 =
                 // first+alternates);问候在场时客户端捎来的空 system「会话头种」
                 // 占位楼不再入库 —— 播种即顶位,保持上游新会话楼层形状。

@@ -88,6 +88,14 @@ export interface GenerateBody {
     luker_generation?: { persist_target?: { kind: 'none' | 'character' | 'group'; [k: string]: unknown } };
 }
 
+/** 服务端持久化舞台标识的受控值域;线协议之外的值一律回落 chat。 */
+export type ChatStage = 'chat' | 'novel' | 'messenger' | 'theater';
+const CHAT_STAGE_VALUES = new Set<ChatStage>(['chat', 'novel', 'messenger', 'theater']);
+
+export function normalizeChatStage(value: unknown): ChatStage {
+    return typeof value === 'string' && CHAT_STAGE_VALUES.has(value as ChatStage) ? value as ChatStage : 'chat';
+}
+
 /** utopinn PATCH chats 的 op(命名空间限 /body/<i>/… 与 /header/…)。 */
 export interface ChatPatchOp {
     op: 'add' | 'remove' | 'replace' | 'move' | 'copy' | 'test';
@@ -203,7 +211,7 @@ export async function listAllChats(): Promise<import('../types').ChatSummary[]> 
     let firstFailure: unknown = null;
     for (const c of chars.filter((x) => x.readable !== false)) {
         try {
-            const { items: chats } = await apiGet<{ items: { name: string; messageCount: number; updatedAt: string }[] }>(
+            const { items: chats } = await apiGet<{ items: { name: string; messageCount: number; updatedAt: string; stage?: unknown; chatMetadata?: { stage?: unknown } }[] }>(
                 `/api/utopinn/characters/${encodeURIComponent(c.charDir)}/chats`,
             );
             for (const ch of chats) {
@@ -214,6 +222,7 @@ export async function listAllChats(): Promise<import('../types').ChatSummary[]> 
                     chatName: ch.name,
                     group: c.name,
                     updatedAt: ch.updatedAt,
+                    stage: normalizeChatStage(ch.stage ?? ch.chatMetadata?.stage),
                 });
             }
         } catch (e) {
@@ -241,10 +250,20 @@ export interface CharChatItem {
     createdAt?: string | number;
     lastMessage?: { mes?: string; name?: string; is_user?: boolean };
     integrity?: string;
+    stage?: ChatStage;
 }
 
 export async function listChatsForChar(charDir: string): Promise<{ items: CharChatItem[]; total: number }> {
-    return apiGet(`/api/utopinn/characters/${encodeURIComponent(charDir)}/chats`);
+    const r = await apiGet<{ items: (CharChatItem & { stage?: unknown; chatMetadata?: { stage?: unknown } })[]; total: number }>(
+        `/api/utopinn/characters/${encodeURIComponent(charDir)}/chats`,
+    );
+    return {
+        total: r.total,
+        items: r.items.map((item) => ({
+            ...item,
+            stage: normalizeChatStage(item.stage ?? item.chatMetadata?.stage),
+        })),
+    };
 }
 
 const chatMessagesUrl = (charDir: string, chatName: string) =>
@@ -253,13 +272,14 @@ const chatMessagesUrl = (charDir: string, chatName: string) =>
 /** Create exactly one chat file through the explicit PUT write surface.
  *  服务端播种开场问候楼(TASK-059);这里不再借 messages「缺失即建」
  *  塞空 system 占位楼 —— 新建动作本身只产生这一条会话文件。 */
-export async function createChat(charDir: string, chatName: string): Promise<void> {
+export async function createChat(charDir: string, chatName: string, opts?: { stage?: ChatStage }): Promise<void> {
+    const stage = normalizeChatStage(opts?.stage);
     const res = await apiFetch(
         `/api/utopinn/characters/${encodeURIComponent(charDir)}/chats/${encodeURIComponent(chatName)}`,
         {
             method: 'PUT',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ header: { chat_metadata: {} } }),
+            body: JSON.stringify({ header: { chat_metadata: { stage } } }),
         },
     );
     await assertOk(res);

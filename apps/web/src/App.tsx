@@ -21,7 +21,7 @@ import { listPresets, type PresetDocument } from './api/presets';
 import { getSettings, patchSettings } from './api/settings';
 import { listBackgrounds } from './api/backgrounds';
 import { listWorlds } from './api/worlds';
-import { listAllChats, createChat, renameChat, deleteChat } from './api/chats';
+import { listAllChats, createChat, renameChat, deleteChat, normalizeChatStage } from './api/chats';
 import { listGroupChatSummaries, deleteGroupChat } from './api/groups';
 import { RAIL_VIEWS, type ChatSummary, type ServerStatus, type ViewId } from './types';
 import { Icon } from './components/Icon';
@@ -383,7 +383,10 @@ function Shell() {
     }, [isMobile]);
 
     const railTab = (RAIL_VIEWS as readonly string[]).includes(view) ? view : 'chat';
-    const chat = useMemo(() => chats.find((c) => c.id === activeChat) ?? null, [chats, activeChat]);
+    const chat = useMemo(() => {
+        const c = chats.find((x) => x.id === activeChat) ?? null;
+        return c ? { ...c, stage: normalizeChatStage(c.stage) } : null;
+    }, [chats, activeChat]);
 
     const wbKey = chat?.charDir && chat?.chatName ? `${chat.charDir}/${chat.chatName}` : null;
     /* The pill set the CURRENT chat sees — foreign-scope entries are inert
