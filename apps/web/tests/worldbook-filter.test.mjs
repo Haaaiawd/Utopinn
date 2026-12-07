@@ -97,6 +97,15 @@ test('空结果:有筛选条件但命中 0 条,filter active 保持 true', () =>
     assert.equal(worldEntryFilterActive(filter), true);
 });
 
+test('fallback 标题可搜索:无 comment/key 的 #7 与选中可见性同规则', () => {
+    const fallbackEntries = [
+        ['7', { uid: 7, comment: '', key: [], keysecondary: [], disable: false, order: 70 }],
+    ];
+    const filter = { query: '#7', status: 'all' };
+    assert.deepEqual(filterWorldEntries(fallbackEntries, filter).map(([uid]) => uid), ['7']);
+    assert.equal(worldEntryVisibleInFilter(fallbackEntries, '7', filter), true);
+});
+
 test('选中项被过滤:visible 判定为 false,但不改选中 UID 本身', () => {
     assert.equal(typeof worldEntryVisibleInFilter, 'function', 'studio.tsx must export worldEntryVisibleInFilter');
     const filter = { query: '山门', status: 'all' };

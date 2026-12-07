@@ -419,12 +419,13 @@ export function worldEntryFilterActive(filter: WorldEntryFilter): boolean {
     return filter.query.trim() !== '' || filter.status !== 'all';
 }
 
-function worldEntryMatchesFilter(entry: WorldEntry, filter: WorldEntryFilter): boolean {
+function worldEntryMatchesFilter(uid: string, entry: WorldEntry, filter: WorldEntryFilter): boolean {
     if (filter.status === 'enabled' && entry.disable === true) return false;
     if (filter.status === 'disabled' && entry.disable !== true) return false;
     const q = filter.query.trim().toLowerCase();
     if (!q) return true;
     const haystack = [
+        entryTitle(uid, entry),
         entry.comment,
         ...(Array.isArray(entry.key) ? entry.key : []),
         ...(Array.isArray(entry.keysecondary) ? entry.keysecondary : []),
@@ -439,7 +440,7 @@ export function filterWorldEntries(
     entries: [string, WorldEntry][],
     filter: WorldEntryFilter,
 ): [string, WorldEntry][] {
-    return entries.filter(([, entry]) => worldEntryMatchesFilter(entry, filter));
+    return entries.filter(([uid, entry]) => worldEntryMatchesFilter(uid, entry, filter));
 }
 
 export function worldEntryVisibleInFilter(
@@ -447,7 +448,7 @@ export function worldEntryVisibleInFilter(
     uid: string,
     filter: WorldEntryFilter,
 ): boolean {
-    return entries.some(([id, entry]) => id === uid && worldEntryMatchesFilter(entry, filter));
+    return entries.some(([id, entry]) => id === uid && worldEntryMatchesFilter(id, entry, filter));
 }
 
 /** 本片不能改 shell.ts 词表(并行切片占用);新文案局部收敛,复用同一 token/控件样式。 */
