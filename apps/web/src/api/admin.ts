@@ -138,6 +138,7 @@ export interface AdminOverview {
         platform: string;
         uptimeSec: number;
         now: number;
+        effectiveDataRoot: string;
     };
     totals: {
         users: number;
