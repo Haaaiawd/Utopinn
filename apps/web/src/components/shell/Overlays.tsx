@@ -70,6 +70,7 @@ const OVERLAY_FOCUSABLE_SELECTOR = 'a[href], button, input, select, textarea, if
 
 function overlayFocusableItems(root: HTMLElement): HTMLElement[] {
     return Array.from(root.querySelectorAll<HTMLElement>(OVERLAY_FOCUSABLE_SELECTOR)).filter((el) => {
+        if (el.hasAttribute('data-overlay-focus-guard')) return false;
         if (el.tabIndex < 0 || el.hasAttribute('disabled')) return false;
         if (el.closest('[inert], [aria-hidden="true"]')) return false;
         return el.getClientRects().length > 0;
@@ -109,7 +110,7 @@ function trapOverlayTabKey(e: React.KeyboardEvent<HTMLElement>): void {
     });
     if (nextIndex !== null) {
         e.preventDefault();
-        items[nextIndex]!.focus({ preventScroll: true });
+        items[nextIndex]!.focus();
     }
 }
 
@@ -126,6 +127,18 @@ function fallbackOverlayTrigger(kind: 'drawer' | 'sheet', label: string): HTMLEl
         if (!canRestoreFocus(el)) return false;
         const text = (el.textContent ?? '').replace(/\s+/g, '');
         return el.title === label || text === label || (kind === 'sheet' && text.includes(label));
+    }) ?? null;
+}
+
+function sheetPanelFocusTarget(root: HTMLElement, newTabLabel: string): HTMLElement | null {
+    const activeTab = root.querySelector<HTMLElement>('.wb-tab[data-active]');
+    if (canRestoreFocus(activeTab)) return activeTab;
+    const firstTab = root.querySelector<HTMLElement>('.wb-tab');
+    if (canRestoreFocus(firstTab)) return firstTab;
+    const wanted = newTabLabel.replace(/\s+/g, '');
+    return Array.from(root.querySelectorAll<HTMLElement>('button')).find((el) => {
+        const text = (el.textContent ?? '').replace(/\s+/g, '');
+        return text === wanted && canRestoreFocus(el);
     }) ?? null;
 }
 
@@ -315,6 +328,24 @@ export function MobileFrame() {
         fallbackKind: 'sheet',
         fallbackLabel: t('mob.panel'),
     });
+
+    const workbenchNavRef = useRef({ activeTab: s.activeTab, openTabs: s.openTabs });
+    useLayoutEffect(() => {
+        const prev = workbenchNavRef.current;
+        const openTabsChanged = prev.openTabs.length !== s.openTabs.length
+            || prev.openTabs.some((type, index) => s.openTabs[index] !== type);
+        const activeTabChanged = prev.activeTab !== s.activeTab;
+        workbenchNavRef.current = { activeTab: s.activeTab, openTabs: s.openTabs };
+        if (!sheetActive || (!openTabsChanged && !activeTabChanged)) return;
+        const frame = requestAnimationFrame(() => {
+            const root = sheetRef.current;
+            if (!root) return;
+            const active = document.activeElement as HTMLElement | null;
+            if (active && active !== document.body && root.contains(active) && canRestoreFocus(active)) return;
+            sheetPanelFocusTarget(root, t('wb.newtab'))?.focus({ preventScroll: true });
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [sheetActive, s.activeTab, s.openTabs, t]);
 
     useEffect(() => {
         const recordTrigger = (event: Event) => {
@@ -553,6 +584,17 @@ export function MobileFrame() {
                             </button>
                         </div>
                         <div className="min-h-0 flex-1 overflow-hidden"><WorkbenchBody isMobile /></div>
+                        <span
+                            data-overlay-focus-guard="end"
+                            aria-hidden="true"
+                            tabIndex={sheetActive ? 0 : -1}
+                            style={{ position: 'absolute', width: 1, height: 1, margin: -1, overflow: 'hidden', clipPath: 'inset(50%)', pointerEvents: 'none' }}
+                            onFocus={() => {
+                                const root = sheetRef.current;
+                                if (!root) return;
+                                (overlayFocusableItems(root)[0] ?? root).focus();
+                            }}
+                        />
                     </div>
                     {/* 规范稿:accountPop / settings / import / charEditor 均 absolute
                         锚在 mobile-shell 内(in-shell 全页/弹层),不挂全局 fixed。 */}

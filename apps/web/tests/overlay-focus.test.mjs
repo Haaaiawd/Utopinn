@@ -111,3 +111,21 @@ test('mobile overlay labels and pressed state stay localized in both control row
     assert.match(overlays, /aria-label=\{t\('mob\.sheet\.collapse'\)\}/);
     assert.match(overlays, /aria-pressed=\{s\.sheetSnap === snap\}/);
 });
+
+test('review fix: wrapped Tab focus uses native scrolling so the target enters the visible clip', () => {
+    assert.equal(overlays.includes('items[nextIndex]!.focus({ preventScroll: true })'), false);
+    assert.match(overlays, /items\[nextIndex\]!\.focus\(\)/);
+});
+
+test('review fix: sheet terminal focus guard catches iframe exits without joining the logical loop', () => {
+    assert.match(overlays, /data-overlay-focus-guard="end"/);
+    assert.match(overlays, /el\.hasAttribute\('data-overlay-focus-guard'\)/);
+    assert.match(overlays, /overlayFocusableItems\(root\)\[0\]/);
+});
+
+test('review fix: docked panel navigation recovers focus only when the previous control became invalid', () => {
+    assert.match(overlays, /sheetPanelFocusTarget/);
+    assert.match(overlays, /openTabsChanged/);
+    assert.match(overlays, /root\.contains\(active\)/);
+    assert.match(overlays, /canRestoreFocus\(active\)/);
+});
