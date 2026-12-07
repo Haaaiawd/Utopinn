@@ -1070,6 +1070,13 @@ function PresetsPage() {
     return (
         <div className="space-y-3">
             <MissingPresetNotice />
+            <div
+                className="rounded-[10px] px-3 py-2.5 text-[11.5px] leading-5"
+                style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-hairline)', color: 'var(--fg-secondary)' }}
+            >
+                <span className="mr-2 inline-flex rounded px-1 py-px font-mono-ui text-[10px] text-[color:var(--fg-faint)]" style={{ background: 'var(--bg-active)' }}>apiId: {PRESET_API_ID}</span>
+                {t('studio.presets.scope')}
+            </div>
             {/* 页级操作:新建空档 / 行内复制 / 行内删除(两步确认)。
                 副标题只由 StudioShell 页头渲,此容器只留操作钮。 */}
             <div className="flex items-center justify-end gap-2">
@@ -1100,7 +1107,9 @@ function PresetsPage() {
                     </button>
                 </div>
             )}
-            {list.data && !names.length && <PanelEmpty icon="sliders">{t('studio.presets.empty')} · {PRESET_API_ID}</PanelEmpty>}
+            {list.data && !names.length && (
+                <PanelEmpty icon="sliders" desc={t('studio.presets.emptyDesc')}>{t('studio.presets.empty')} · {PRESET_API_ID}</PanelEmpty>
+            )}
             <div className="inset-group">
                 {names.map((n) => (
                     <PresetRowDoc key={n} name={n} fallback={(doc, saving, unreadable) => {
