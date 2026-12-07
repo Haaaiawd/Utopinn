@@ -47,7 +47,19 @@ export default defineConfig({
             '/login': { target: SERVER_ORIGIN, changeOrigin: true, configure: (proxy) => proxy.on('error', upstreamError) },
             // CardApp iframe surface (/card-runtime/m/<id>/… + shim) — the
             // mount-id capability carries it, no session needed upstream.
-            '/card-runtime': { target: SERVER_ORIGIN, changeOrigin: true, configure: (proxy) => proxy.on('error', upstreamError) },
+            // Keep the Vite Host header intact: card-runtime derives its CSP
+            // frame-ancestors from the addressed host, so rewriting the host to
+            // :8000 makes the same-looking dev iframe cross-origin and the
+            // browser correctly refuses it. With changeOrigin:false the emitted
+            // CSP names the dev origin actually in use (127.0.0.1/localhost or a
+            // LAN host, including its :5173 port), while production CSP remains
+            // scoped to whatever origin serves the SPA. Session-bearing routes
+            // above keep their existing backend-facing host semantics. Dev
+            // review entry: `pnpm server` on :8000 plus `pnpm --filter @utopinn/web dev`
+            // on :5173, then review CardApp through the Vite origin; for a
+            // production-shape review use `pnpm --filter @utopinn/web build` and
+            // open the server origin directly.
+            '/card-runtime': { target: SERVER_ORIGIN, changeOrigin: false, configure: (proxy) => proxy.on('error', upstreamError) },
             // --- User-directory static roots (TASK-047). Upstream mounts them
             // on the app root via app.use('/', userDataRouter) at
             // apps/server/src/server-startup.js:85; the handlers live at
