@@ -163,6 +163,9 @@ const zh: Record<string, string> = {
     /* 独立登录颜面(split-screen landing)品牌面文案 —— 未登录时整页只有它。 */
     'login.landing.tagline': '卡面、世界书与会话 —— 服务端一颗大脑，薄客户端随手接续。',
     'login.landing.sub': '自部署 · 多设备同步 · 沙盒面板',
+    'login.unreachable.title': '无法连接服务器',
+    'login.unreachable.desc': '暂时无法确认登录状态，请检查网络或服务状态后重试。',
+    'login.unreachable.retry': '重试连接',
     'login.forgot': '找回密码', 'login.back': '返回登录',
     'login.oauth': '或使用 OAuth 登录', 'login.oauth.github': 'GitHub', 'login.oauth.discord': 'Discord',
     'login.recover.title': '找回密码', 'login.recover.code': '找回码（打印在服务端控制台）',
@@ -683,6 +686,9 @@ const en: Record<string, string> = {
     /* Standalone split-screen landing — the only page a guest gets; brand-side copy. */
     'login.landing.tagline': 'Cards, lorebooks and chats — one server-side brain, thin clients everywhere.',
     'login.landing.sub': 'Self-hosted · Multi-device sync · Card apps',
+    'login.unreachable.title': "Can't reach the server",
+    'login.unreachable.desc': "We can't confirm your sign-in status right now. Check your connection or the server, then try again.",
+    'login.unreachable.retry': 'Try again',
     'login.forgot': 'Forgot password?', 'login.back': 'Back to sign in',
     'login.oauth': 'or sign in with', 'login.oauth.github': 'GitHub', 'login.oauth.discord': 'Discord',
     'login.recover.title': 'Recover password', 'login.recover.code': 'Recovery code (printed to the server console)',

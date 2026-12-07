@@ -20,7 +20,12 @@ import { postLoginTarget } from '../../lib/postLoginTarget';
 import { LogoU } from '../LogoU';
 import { LoginGate } from './LoginGate';
 
-export function LoginLanding() {
+interface LoginLandingProps {
+    unreachable?: boolean;
+    onRetry?: () => void;
+}
+
+export function LoginLanding({ unreachable = false, onRetry }: LoginLandingProps) {
     const { t } = useI18n();
     const landingRef = useRef<HTMLDivElement>(null);
 
@@ -50,7 +55,7 @@ export function LoginLanding() {
     }, []);
 
     return (
-        <div className="login-landing" ref={landingRef}>
+        <div className="login-landing" ref={landingRef} data-auth-state={unreachable ? 'unreachable' : 'guest'}>
             <aside className="login-brand">
                 <div className="login-brand-art" aria-hidden="true" />
                 <div className="login-brand-scrim" aria-hidden="true" />
@@ -64,7 +69,36 @@ export function LoginLanding() {
                 </div>
             </aside>
             <main className="login-panel" data-theme="light">
-                <LoginGate postLoginUrl={postLoginTarget(window.location)} />
+                {unreachable ? (
+                    <div className="login-gate">
+                        <div className="login-form" role="status">
+                            <div className="login-form-head">
+                                <LogoU size={24} />
+                                <span>{t('login.unreachable.title')}</span>
+                            </div>
+                            <p className="login-note">{t('login.unreachable.desc')}</p>
+                            <button
+                                type="button"
+                                onClick={onRetry}
+                                style={{
+                                    marginTop: 2,
+                                    border: 'none',
+                                    borderRadius: 'var(--radius)',
+                                    padding: '12px 14px',
+                                    cursor: 'pointer',
+                                    background: 'var(--brand)',
+                                    color: 'var(--brand-fg)',
+                                    fontSize: 'var(--fs-ui-lg)',
+                                    fontWeight: 600,
+                                }}
+                            >
+                                {t('login.unreachable.retry')}
+                            </button>
+                        </div>
+                    </div>
+                ) : (
+                    <LoginGate postLoginUrl={postLoginTarget(window.location)} />
+                )}
             </main>
         </div>
     );
