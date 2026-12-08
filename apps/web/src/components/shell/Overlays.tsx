@@ -4,7 +4,7 @@
 // 真 secrets 连接段 + 本地设置;source/BaseURL/连接测试走 PATCH /settings + /connection/test)。
 // z 层与规范稿一致(sheet 45 / drawer 55 / popover 30 / float 70 / modal 85)。
 // 模态开合态走 overlayBus external store —— 壳 ShellCtx 不增键,任何表面可开。
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useShell, useContribs } from '../../kernel/context';
 import { useI18n } from '../../i18n';
 import { Icon, type IconName } from '../Icon';
@@ -52,6 +52,216 @@ import {
 const mono = 'font-mono-ui';
 const inputCls = 'w-full rounded-lg px-2.5 text-[12px] outline-none';
 
+type MobileOverlayEscapeState = {
+    drawerOpen: boolean;
+    sheetOpen: boolean;
+    blocked: boolean;
+    editableTarget: boolean;
+};
+
+export function resolveMobileOverlayEscape(state: MobileOverlayEscapeState): 'drawer' | 'sheet' | 'none' {
+    if (state.blocked || state.editableTarget) return 'none';
+    if (state.drawerOpen) return 'drawer';
+    if (state.sheetOpen) return 'sheet';
+    return 'none';
+}
+
+const OVERLAY_FOCUSABLE_SELECTOR = 'a[href], button, input, select, textarea, iframe, [tabindex]';
+
+function overlayFocusableItems(root: HTMLElement): HTMLElement[] {
+    return Array.from(root.querySelectorAll<HTMLElement>(OVERLAY_FOCUSABLE_SELECTOR)).filter((el) => {
+        if (el.hasAttribute('data-overlay-focus-guard')) return false;
+        if (el.tabIndex < 0 || el.hasAttribute('disabled')) return false;
+        if (el.closest('[inert], [aria-hidden="true"]')) return false;
+        return el.getClientRects().length > 0;
+    });
+}
+
+export function resolveOverlayTabFocusIndex(state: {
+    itemCount: number;
+    activeIndex: number;
+    insideRoot: boolean;
+    shiftKey: boolean;
+}): number | null {
+    if (state.itemCount === 0) return null;
+    const lastIndex = state.itemCount - 1;
+    if (!state.insideRoot || state.activeIndex < 0) return state.shiftKey ? lastIndex : 0;
+    if (state.shiftKey && state.activeIndex === 0) return lastIndex;
+    if (!state.shiftKey && state.activeIndex === lastIndex) return 0;
+    return null;
+}
+
+function trapOverlayTabKey(e: React.KeyboardEvent<HTMLElement>): void {
+    if (e.key !== 'Tab') return;
+    const root = e.currentTarget as HTMLElement;
+    const items = overlayFocusableItems(root);
+    if (items.length === 0) {
+        e.preventDefault();
+        root.focus({ preventScroll: true });
+        return;
+    }
+    const active = document.activeElement as HTMLElement | null;
+    const activeIndex = active ? items.indexOf(active) : -1;
+    const nextIndex = resolveOverlayTabFocusIndex({
+        itemCount: items.length,
+        activeIndex,
+        insideRoot: !!active && root.contains(active),
+        shiftKey: e.shiftKey,
+    });
+    if (nextIndex !== null) {
+        e.preventDefault();
+        items[nextIndex]!.focus();
+    }
+}
+
+function canRestoreFocus(el: HTMLElement | null): el is HTMLElement {
+    return !!el?.isConnected
+        && !el.closest('[inert], [aria-hidden="true"]')
+        && el.getClientRects().length > 0;
+}
+
+function fallbackOverlayTrigger(kind: 'drawer' | 'sheet', label: string): HTMLElement | null {
+    const shell = document.querySelector('.mobile-shell');
+    if (!shell) return null;
+    return Array.from(shell.querySelectorAll<HTMLElement>('button, [role="button"]')).find((el) => {
+        if (!canRestoreFocus(el)) return false;
+        const text = (el.textContent ?? '').replace(/\s+/g, '');
+        return el.title === label || text === label || (kind === 'sheet' && text.includes(label));
+    }) ?? null;
+}
+
+function sheetPanelFocusTarget(root: HTMLElement, newTabLabel: string): HTMLElement | null {
+    const activeTab = root.querySelector<HTMLElement>('.wb-tab[data-active]');
+    if (canRestoreFocus(activeTab)) return activeTab;
+    const firstTab = root.querySelector<HTMLElement>('.wb-tab');
+    if (canRestoreFocus(firstTab)) return firstTab;
+    const wanted = newTabLabel.replace(/\s+/g, '');
+    return Array.from(root.querySelectorAll<HTMLElement>('button')).find((el) => {
+        const text = (el.textContent ?? '').replace(/\s+/g, '');
+        return text === wanted && canRestoreFocus(el);
+    }) ?? null;
+}
+
+type HTMLElementRef<T extends HTMLElement = HTMLElement> = { current: T | null };
+
+function useMobileOverlayFocus<T extends HTMLElement>(opts: {
+    open: boolean;
+    active: boolean;
+    containerRef: HTMLElementRef<T>;
+    sharedTriggerRef: HTMLElementRef;
+    initialFocus?: string;
+    restoreFocus: boolean;
+    fallbackKind: 'drawer' | 'sheet';
+    fallbackLabel: string;
+}): void {
+    const wasOpenRef = useRef(false);
+    const returnFocusRef = useRef<HTMLElement | null>(null);
+    const { open, active, containerRef, sharedTriggerRef, initialFocus, restoreFocus, fallbackKind, fallbackLabel } = opts;
+
+    useLayoutEffect(() => {
+        if (open && !wasOpenRef.current) {
+            const current = document.activeElement;
+            returnFocusRef.current = current instanceof HTMLElement && current !== document.body && !containerRef.current?.contains(current)
+                ? current
+                : sharedTriggerRef.current;
+        }
+        if (!open && wasOpenRef.current) {
+            if (restoreFocus) {
+                const target = canRestoreFocus(returnFocusRef.current)
+                    ? returnFocusRef.current
+                    : fallbackOverlayTrigger(fallbackKind, fallbackLabel);
+                target?.focus({ preventScroll: true });
+            }
+            returnFocusRef.current = null;
+        }
+        wasOpenRef.current = open;
+    }, [open, restoreFocus, containerRef, sharedTriggerRef, fallbackKind, fallbackLabel]);
+
+    useLayoutEffect(() => {
+        if (!open || !active) return;
+        const root = containerRef.current;
+        if (!root) return;
+        const frame = requestAnimationFrame(() => {
+            if (!root.isConnected || root.contains(document.activeElement)) return;
+            const initial = initialFocus ? root.querySelector<HTMLElement>(initialFocus) : null;
+            const target = initial ?? overlayFocusableItems(root)[0] ?? root;
+            target.focus({ preventScroll: true });
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [open, active, containerRef, initialFocus]);
+}
+
+const MOBILE_FLOAT_KEEP_SELECTOR = '.floating-win, .mob-float-pill';
+const SHEET_ISOLATED_ATTR = 'data-b07-a11y-isolated';
+const sheetIsolationSnapshots = new WeakMap<HTMLElement, { inert: boolean; ariaHidden: string | null }>();
+
+function isolateSheetElement(el: HTMLElement): void {
+    if (!sheetIsolationSnapshots.has(el)) {
+        sheetIsolationSnapshots.set(el, {
+            inert: el.hasAttribute('inert'),
+            ariaHidden: el.getAttribute('aria-hidden'),
+        });
+    }
+    el.setAttribute('inert', '');
+    el.setAttribute('aria-hidden', 'true');
+    el.setAttribute(SHEET_ISOLATED_ATTR, '');
+}
+
+function restoreSheetElement(el: HTMLElement): void {
+    const snapshot = sheetIsolationSnapshots.get(el);
+    if (!snapshot) return;
+    if (snapshot.inert) el.setAttribute('inert', '');
+    else el.removeAttribute('inert');
+    if (snapshot.ariaHidden === null) el.removeAttribute('aria-hidden');
+    else el.setAttribute('aria-hidden', snapshot.ariaHidden);
+    el.removeAttribute(SHEET_ISOLATED_ATTR);
+    sheetIsolationSnapshots.delete(el);
+}
+
+function restoreMobileSheetIsolation(sheet: HTMLElement): void {
+    restoreSheetElement(sheet);
+    for (const el of Array.from(sheet.querySelectorAll<HTMLElement>(`[${SHEET_ISOLATED_ATTR}]`))) restoreSheetElement(el);
+}
+
+function applyMobileSheetIsolation(sheet: HTMLElement): void {
+    restoreMobileSheetIsolation(sheet);
+    if (!sheet.querySelector(MOBILE_FLOAT_KEEP_SELECTOR)) {
+        isolateSheetElement(sheet);
+        return;
+    }
+    /* Closed mobile sheets intentionally keep floating CardApps/pills alive in
+       this subtree; inert cannot be selectively re-enabled below an ancestor,
+       so only sibling regions outside those protected float roots are isolated. */
+    const walk = (parent: HTMLElement): void => {
+        for (const child of Array.from(parent.children)) {
+            if (!(child instanceof HTMLElement)) continue;
+            if (child.matches(MOBILE_FLOAT_KEEP_SELECTOR)) continue;
+            if (child.querySelector(MOBILE_FLOAT_KEEP_SELECTOR)) walk(child);
+            else isolateSheetElement(child);
+        }
+    };
+    walk(sheet);
+}
+
+function useMobileSheetIsolation<T extends HTMLElement>(sheetRef: HTMLElementRef<T>, isolated: boolean): void {
+    useLayoutEffect(() => {
+        const sheet = sheetRef.current;
+        if (!sheet) return;
+        const apply = () => {
+            if (isolated) applyMobileSheetIsolation(sheet);
+            else restoreMobileSheetIsolation(sheet);
+        };
+        apply();
+        if (!isolated) return;
+        const observer = new MutationObserver(apply);
+        observer.observe(sheet, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+        return () => {
+            observer.disconnect();
+            restoreMobileSheetIsolation(sheet);
+        };
+    }, [sheetRef, isolated]);
+}
+
 /* ------------------------------------------------------------------ */
 /* MobileFrame —— view-aware:s.view!=='chat' 时从 view 贡献点解析整页     */
 /* (hub = 资产工坊贡献;studio 各页自带移动头);chat 保持原 chrome。          */
@@ -88,6 +298,92 @@ export function MobileFrame() {
        is not an editable element, so iframe taps never yield. */
     const sRef = useRef(s);
     sRef.current = s;
+
+    const drawerRef = useRef<HTMLElement>(null);
+    const lastMobileTriggerRef = useRef<HTMLElement | null>(null);
+    const overlayState = useOverlay();
+    const sheetOpen = s.sheetSnap !== 'closed';
+    const modalOpen = overlayState.importOpen || overlayState.charEditor !== null || overlayState.newChatOpen || overlayState.groupOpen;
+    const higherOverlayOpen = s.accountPopOpen || s.settingsOpen || s.cmdkOpen || modalOpen;
+    const drawerActive = s.mobileDrawer && !higherOverlayOpen;
+    const sheetActive = sheetOpen && !s.mobileDrawer && !higherOverlayOpen;
+
+    useMobileSheetIsolation(sheetRef, !sheetOpen || s.mobileDrawer);
+    useMobileOverlayFocus({
+        open: s.mobileDrawer,
+        active: drawerActive,
+        containerRef: drawerRef,
+        sharedTriggerRef: lastMobileTriggerRef,
+        initialFocus: '[data-overlay-focus-initial]',
+        restoreFocus: !sheetOpen && !higherOverlayOpen,
+        fallbackKind: 'drawer',
+        fallbackLabel: t('mob.menu'),
+    });
+    useMobileOverlayFocus({
+        open: sheetOpen,
+        active: sheetActive,
+        containerRef: sheetRef,
+        sharedTriggerRef: lastMobileTriggerRef,
+        restoreFocus: !s.mobileDrawer && !higherOverlayOpen,
+        fallbackKind: 'sheet',
+        fallbackLabel: t('mob.panel'),
+    });
+
+    const workbenchNavRef = useRef({ activeTab: s.activeTab, openTabs: s.openTabs });
+    useLayoutEffect(() => {
+        const prev = workbenchNavRef.current;
+        const openTabsChanged = prev.openTabs.length !== s.openTabs.length
+            || prev.openTabs.some((type, index) => s.openTabs[index] !== type);
+        const activeTabChanged = prev.activeTab !== s.activeTab;
+        workbenchNavRef.current = { activeTab: s.activeTab, openTabs: s.openTabs };
+        if (!sheetActive || (!openTabsChanged && !activeTabChanged)) return;
+        const frame = requestAnimationFrame(() => {
+            const root = sheetRef.current;
+            if (!root) return;
+            const active = document.activeElement as HTMLElement | null;
+            if (active && active !== document.body && root.contains(active) && canRestoreFocus(active)) return;
+            sheetPanelFocusTarget(root, t('wb.newtab'))?.focus({ preventScroll: true });
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [sheetActive, s.activeTab, s.openTabs, t]);
+
+    useEffect(() => {
+        const recordTrigger = (event: Event) => {
+            if (!(event.target instanceof Element)) return;
+            const el = event.target.closest('button, a[href], input, textarea, select, [role="button"]');
+            if (!(el instanceof HTMLElement)) return;
+            if (drawerRef.current?.contains(el) || sheetRef.current?.contains(el)) return;
+            lastMobileTriggerRef.current = el;
+        };
+        const recordKeyTrigger = (event: KeyboardEvent) => {
+            if (event.key === 'Enter' || event.key === ' ') recordTrigger(event);
+        };
+        document.addEventListener('pointerdown', recordTrigger, true);
+        document.addEventListener('click', recordTrigger, true);
+        document.addEventListener('keydown', recordKeyTrigger, true);
+        return () => {
+            document.removeEventListener('pointerdown', recordTrigger, true);
+            document.removeEventListener('click', recordTrigger, true);
+            document.removeEventListener('keydown', recordKeyTrigger, true);
+        };
+    }, []);
+
+    const escapeStateRef = useRef({ drawerOpen: false, sheetOpen: false, blocked: false });
+    escapeStateRef.current = { drawerOpen: s.mobileDrawer, sheetOpen, blocked: higherOverlayOpen };
+    useEffect(() => {
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape' || event.defaultPrevented) return;
+            const action = resolveMobileOverlayEscape({
+                ...escapeStateRef.current,
+                editableTarget: isEditableField(event.target),
+            });
+            if (action === 'drawer') sRef.current.setMobileDrawer(false);
+            else if (action === 'sheet') sRef.current.setSheetSnap('closed');
+        };
+        document.addEventListener('keydown', onKeyDown);
+        return () => document.removeEventListener('keydown', onKeyDown);
+    }, []);
+
     useEffect(() => {
         const onFocusIn = (e: FocusEvent) => {
             const el = e.target as Element | null;
@@ -178,20 +474,35 @@ export function MobileFrame() {
                     )}
                     {/* drawer 遮罩(规范稿 absolute inset-0 z-50 rgba(0,0,0,0.5)) */}
                     {s.mobileDrawer && <div className="absolute inset-0 z-50" style={{ background: 'rgba(0,0,0,0.5)' }} onClick={() => s.setMobileDrawer(false)} />}
-                    <aside className="mob-drawer" data-open={s.mobileDrawer || undefined}>
+                    <aside
+                        ref={drawerRef}
+                        className="mob-drawer"
+                        data-open={s.mobileDrawer || undefined}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label={t('mob.menu')}
+                        tabIndex={-1}
+                        inert={!s.mobileDrawer}
+                        aria-hidden={!s.mobileDrawer ? true : undefined}
+                        onKeyDown={drawerActive ? trapOverlayTabKey : undefined}
+                    >
                         {/* 规范稿移动 drawer 头:logo + Utopinn[·域] + 搜索(仅 chat 域) + 关 */}
                         <div className={`flex h-12 shrink-0 items-center justify-between border-b border-[color:var(--border-hairline)] px-4 ${isChatDomain ? 'mb-2.5' : 'mb-2'}`}>
                             <div className="flex items-center gap-2">
                                 <span className="flex h-7 w-7 shrink-0 items-center justify-center"><LogoU size={26} /></span>
-                                <span className={`heading-tight ${isChatDomain ? 'text-[15px] font-semibold' : 'text-[13.5px] font-medium'} text-[color:var(--fg-primary)]`}>
+                                <span
+                                    data-overlay-focus-initial
+                                    tabIndex={-1}
+                                    className={`heading-tight ${isChatDomain ? 'text-[15px] font-semibold' : 'text-[13.5px] font-medium'} text-[color:var(--fg-primary)]`}
+                                >
                                     {isChatDomain ? t('app.name') : `${t('app.name')} · ${t(`nav.${s.view}`)}`}
                                 </span>
                             </div>
                             <div className="flex items-center gap-1">
                                 {isChatDomain && (
-                                    <button className="ghost-btn h-8 w-8" title={t('chrome.search')} onClick={() => { s.setMobileDrawer(false); s.setCmdkOpen(true); }}><Icon name="search" size={16} /></button>
+                                    <button className="ghost-btn h-8 w-8" title={t('chrome.search')} aria-label={t('chrome.search')} onClick={() => { s.setMobileDrawer(false); s.setCmdkOpen(true); }}><Icon name="search" size={16} /></button>
                                 )}
-                                <button className="ghost-btn h-8 w-8" onClick={() => s.setMobileDrawer(false)}><Icon name="x" size={15} /></button>
+                                <button className="ghost-btn h-8 w-8" aria-label={t('wb.close')} onClick={() => s.setMobileDrawer(false)}><Icon name="x" size={15} /></button>
                             </div>
                         </div>
                         {/* 树体自管滚动(规范稿:pick 钮钉在头下,树列独立滚);
@@ -240,7 +551,15 @@ export function MobileFrame() {
                     </aside>
                     {/* 规范稿:sheet full 态遮罩(点按收回) */}
                     {s.sheetSnap === 'full' && <div className="absolute inset-0 z-40" style={{ background: 'rgba(0,0,0,0.48)' }} onClick={() => s.setSheetSnap('closed')} />}
-                    <div ref={sheetRef} className="vaul-sheet" data-snap={s.sheetSnap}>
+                    <div
+                        ref={sheetRef}
+                        className="vaul-sheet"
+                        data-snap={s.sheetSnap}
+                        role={sheetOpen ? 'dialog' : undefined}
+                        aria-label={sheetOpen ? t('mob.panel') : undefined}
+                        tabIndex={-1}
+                        onKeyDown={sheetActive ? trapOverlayTabKey : undefined}
+                    >
                         {/* 规范稿 sheet-drag-handle:左 snap 钮组,中 w-10 手柄,右「收起」 */}
                         <div
                             className="flex shrink-0 cursor-ns-resize touch-none items-center justify-between border-b border-[color:var(--border-hairline)] px-3.5 pb-2 pt-2.5"
@@ -252,6 +571,7 @@ export function MobileFrame() {
                                         key={snap}
                                         className="rounded-md px-2 py-0.5 text-[10.5px]"
                                         style={s.sheetSnap === snap ? { background: 'var(--bg-active)', color: 'var(--fg-primary)' } : { color: 'var(--fg-secondary)' }}
+                                        aria-pressed={s.sheetSnap === snap}
                                         onClick={() => s.setSheetSnap(snap)}
                                     >
                                         {t(`mob.sheet.${snap}`)}
@@ -259,11 +579,22 @@ export function MobileFrame() {
                                 ))}
                             </div>
                             <div className="h-1.5 w-10 rounded-full" style={{ background: 'var(--border-strong)' }} />
-                            <button className="rounded-md px-2 py-0.5 text-[10.5px] text-[color:var(--fg-muted)]" onClick={() => s.setSheetSnap('closed')}>
+                            <button className="rounded-md px-2 py-0.5 text-[10.5px] text-[color:var(--fg-muted)]" aria-label={t('mob.sheet.collapse')} onClick={() => s.setSheetSnap('closed')}>
                                 {t('mob.sheet.collapse')}
                             </button>
                         </div>
                         <div className="min-h-0 flex-1 overflow-hidden"><WorkbenchBody isMobile /></div>
+                        <span
+                            data-overlay-focus-guard="end"
+                            aria-hidden="true"
+                            tabIndex={sheetActive ? 0 : -1}
+                            style={{ position: 'absolute', width: 1, height: 1, margin: -1, overflow: 'hidden', clipPath: 'inset(50%)', pointerEvents: 'none' }}
+                            onFocus={() => {
+                                const root = sheetRef.current;
+                                if (!root) return;
+                                (overlayFocusableItems(root)[0] ?? root).focus();
+                            }}
+                        />
                     </div>
                     {/* 规范稿:accountPop / settings / import / charEditor 均 absolute
                         锚在 mobile-shell 内(in-shell 全页/弹层),不挂全局 fixed。 */}
