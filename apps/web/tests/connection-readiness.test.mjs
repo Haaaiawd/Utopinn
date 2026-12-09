@@ -194,9 +194,13 @@ test('settings profile rows replace success-only active copy with readiness stat
 test('composer exposes readiness and gates generation before clearing the draft', () => {
     assert.match(stage, /data-connection-readiness/, 'composer readiness notice must be addressable');
     assert.match(stage, /connectionGate/, 'composer must have an explicit generation gate');
+    const sendStart = stage.indexOf('const send = useCallback');
+    const sendBody = stage.slice(sendStart);
+    const gateAt = sendBody.indexOf('if (!connectionGate()) return;');
+    const dispatchAfterGate = sendBody.indexOf('await dispatchComposerSend(decision, composerHandlers);', gateAt);
     assert.ok(
-        stage.indexOf('connectionGate') > -1 && stage.indexOf('connectionGate') < stage.indexOf("setDraft('')"),
-        'the send path must evaluate the gate before clearing the draft',
+        sendStart > -1 && gateAt > -1 && dispatchAfterGate > gateAt,
+        'the normal send path must evaluate the gate before dispatching a draft-clearing send',
     );
     assert.match(stage, /openSettings\('api'\)/, 'blocked sending must guide to the API settings');
     assert.match(stage, /connectionReadiness\.blocking/, 'generation gate must use the explicit blocking bit');

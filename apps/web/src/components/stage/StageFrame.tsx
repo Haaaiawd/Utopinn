@@ -55,6 +55,9 @@ import { diagTraceParams } from '../panels/DiagPanel';
 import { floorsStaleNow } from '../../lib/floorFreshness';
 import { decideComposerSend, dispatchComposerSend } from '../../lib/composerSend';
 import { connectionReadinessToken } from '../../lib/connectionReadiness';
+import {
+    consumeComposerDraft, markComposerDraftRescue, saveComposerDraft,
+} from '../shell/LoginLanding';
 import type { ChatSummary, StageKind } from '../../types';
 
 /** 卡头像兜底链:真图 404 → 内置卡面轮换(data-cover-key 稳定键定面)→ 终降固定卡面(black-cat)。
@@ -1043,6 +1046,14 @@ export function StageFrame({ children }: { children: ReactNode }) {
     const transientRef = useRef(0);
     const accRef = useRef('');
     const draftTaRef = useRef<HTMLTextAreaElement>(null);
+    /* 未发送 composer 文本按 (账号,chat) 分槽暂存。ref 在 render 中跟随
+       当前受控值;scope ref 只由下方切换 effect 迁移 —— 因此切换先结算
+       旧槽,再读新槽,A 的草稿永远不会落到 B。 */
+    const draftAccount = s.currentUser?.handle ?? '';
+    const draftChatId = s.chat?.id ?? '';
+    const draftRef = useRef(draft);
+    draftRef.current = draft;
+    const draftScopeRef = useRef<{ account: string; chatId: string } | null>(null);
     const abortingRef = useRef('');
     const wsClose = useRef<(() => void) | null>(null);
     /** 服务端中止后 WS 未必回终帧 —— 本地 settle 兜底,busy 不挂。 */
@@ -1065,6 +1076,63 @@ export function StageFrame({ children }: { children: ReactNode }) {
 
     /* 群会话键 —— 与 chatKey 同形;失踪登记/兜底比对都用它。 */
     const chatKeyOf = (c: ChatSummary) => (c.groupId ? `group/${c.groupId}/${c.chatName}` : `${c.charDir}/${c.chatName}`);
+
+    const persistComposerDraft = useCallback(() => {
+        const scope = draftScopeRef.current;
+        if (scope) saveComposerDraft(scope.account, scope.chatId, draftRef.current);
+    }, []);
+
+    /* 账号/会话作用域迁移:先写回旧槽,再消费新槽。初次账号水合前已经
+       输入的文本保留在原地并立刻落槽;账号未明时切会话则清空(无法安全
+       归属,绝不冒险跨账号)。 */
+    useEffect(() => {
+        const nextScope = draftAccount && draftChatId ? { account: draftAccount, chatId: draftChatId } : null;
+        const prevScope = draftScopeRef.current;
+        const sameScope = !!prevScope && !!nextScope
+            && prevScope.account === nextScope.account && prevScope.chatId === nextScope.chatId;
+        if (sameScope) return;
+        if (prevScope) saveComposerDraft(prevScope.account, prevScope.chatId, draftRef.current);
+        draftScopeRef.current = nextScope;
+        if (!nextScope) {
+            if (draftRef.current) {
+                draftRef.current = '';
+                setDraft('');
+            }
+            return;
+        }
+        const restored = consumeComposerDraft(nextScope.account, nextScope.chatId);
+        const unscopedInitial = !prevScope ? draftRef.current : '';
+        const nextDraft = restored ?? unscopedInitial;
+        if (draftRef.current !== nextDraft) {
+            draftRef.current = nextDraft;
+            setDraft(nextDraft);
+        }
+        if (!restored && nextDraft) saveComposerDraft(nextScope.account, nextScope.chatId, nextDraft);
+    }, [draftAccount, draftChatId]);
+
+    /* 每次受控变更后持久化当前槽(textarea 另有输入内直写兜底,覆盖
+       过期事件抢在 React effect 前发生的最后按键)。 */
+    useEffect(() => {
+        persistComposerDraft();
+    }, [draft, persistComposerDraft]);
+
+    /* 过期广播与 React 卸载同属一次事件回合:监听器在 AuthGate setState
+       生效前同步落盘并打 rescue 指针。cleanup 只作补充,不是唯一保险。 */
+    useEffect(() => {
+        const captureExpired = () => {
+            persistComposerDraft();
+            const scope = draftScopeRef.current;
+            if (scope) markComposerDraftRescue(scope.account, scope.chatId);
+        };
+        const capturePageHide = () => persistComposerDraft();
+        window.addEventListener('utopinn:auth-expired', captureExpired);
+        window.addEventListener('pagehide', capturePageHide);
+        return () => {
+            window.removeEventListener('utopinn:auth-expired', captureExpired);
+            window.removeEventListener('pagehide', capturePageHide);
+            persistComposerDraft();
+        };
+    }, [persistComposerDraft]);
 
     /* 卡文档取数:会话切换/卡清单刷新时重拉;离线/无会话清空不取数。 */
     useEffect(() => {
@@ -2627,6 +2695,9 @@ export function StageFrame({ children }: { children: ReactNode }) {
                                 onChange={(e) => {
                                     const v = e.target.value;
                                     setDraft(v);
+                                    draftRef.current = v;
+                                    const scope = draftScopeRef.current;
+                                    if (scope) saveComposerDraft(scope.account, scope.chatId, v);
                                     setSlashHi(0);
                                     /* `/` 起头 → 开 slash 菜单并按 token 过滤(打 /xx 实时收);
                                        非 / 起头 → 收起 slash(其它弹层状态不碰)。

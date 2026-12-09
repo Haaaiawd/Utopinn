@@ -31,7 +31,9 @@ import { Workbench } from './components/shell/Workbench';
 import { bumpPanelFreq } from './components/shell/panelFreq';
 import { Cmdk, SettingsModal, MobileFrame } from './components/shell/Overlays';
 import { openNewChatModal } from './components/shell/overlayBus';
-import { LoginLanding } from './components/shell/LoginLanding';
+import {
+    consumeComposerDraft, consumeComposerDraftRescue, LoginLanding,
+} from './components/shell/LoginLanding';
 import { TooltipProvider } from './components/ui/tooltip';
 import {
     clampFloatRect, DEFAULT_FLOAT_RECT,
@@ -243,6 +245,9 @@ function Shell() {
     const [chats, setChats] = useState<ChatSummary[]>([]);
     const [activeChat, setActiveChat] = useState('');
     const [chatsError, setChatsError] = useState<string | null>(null);
+    /* 首包会话清单水合完成位 —— 过期恢复只能在真清单判定后消费指针,
+       初始 [] 不是「目标会话不存在」。 */
+    const [chatsHydrated, setChatsHydrated] = useState(false);
     const [cards, setCards] = useState<Map<string, CardItem>>(new Map());
     const [cardsError, setCardsError] = useState<string | null>(null);
     const [importDrafts, setImportDrafts] = useState<ImportDraft[]>([]);
@@ -412,6 +417,27 @@ function Shell() {
     const markWbDirty = useCallback(() => { wbDirtyRef.current = true; }, []);
     const markWbSwitch = useCallback(() => { wbSwitchVerRef.current += 1; }, []);
 
+    /* 会话过期后的整页重登恢复:rescue 指针只在成功认证、账号一致且
+       首包真实会话清单已水合后消费。目标仍在清单 → 回该会话;已失踪 →
+       丢弃对应草稿(绝不落第一条、绝不跨 chat)。正文由 StageFrame 在
+       目标作用域出现时读取即消费,访客 DOM 永远不接触它。 */
+    const expiryRestoreDoneRef = useRef(false);
+    useEffect(() => {
+        if (expiryRestoreDoneRef.current || serverStatus !== 'online' || !chatsHydrated) return;
+        const account = currentUser?.handle;
+        if (!account) return;
+        expiryRestoreDoneRef.current = true;
+        const chatId = consumeComposerDraftRescue(account);
+        if (!chatId) return;
+        if (!chats.some((c) => c.id === chatId)) {
+            consumeComposerDraft(account, chatId);
+            return;
+        }
+        markWbSwitch();
+        setActiveChat(chatId);
+        setView('chat');
+    }, [serverStatus, chatsHydrated, currentUser, chats, markWbSwitch]);
+
     useEffect(() => {
         const prevKey = wbKeyRef.current;
         const first = wbFirstRef.current;
@@ -531,6 +557,7 @@ function Shell() {
                MOCK_STAGE_SESSIONS 种子仍留给舞台形态离线演示。 */
             setChats(real.map((c) => ({ ...c, pinned: isPinned(c) })));
             setChatsError(null);
+            setChatsHydrated(true);
             return true;
         } catch (e) {
             setChatsError(e instanceof Error ? e.message : String(e));
@@ -1452,7 +1479,8 @@ function AuthSplash() {
 const AUTH_PROBE_TIMEOUT_MS = 10_000;
 
 function AuthGate() {
-    const [phase, setPhase] = useState<'checking' | 'authed' | 'guest' | 'unreachable'>('checking');
+    const { locale, t } = useI18n();
+    const [phase, setPhase] = useState<'checking' | 'authed' | 'guest' | 'expired' | 'unreachable'>('checking');
     const probeGeneration = useRef(0);
     const probeTimer = useRef<number | null>(null);
 
@@ -1503,7 +1531,7 @@ function AuthGate() {
         const onExpired = () => {
             probeGeneration.current += 1;
             clearProbeTimer();
-            setPhase('guest');
+            setPhase('expired');
         };
         window.addEventListener('utopinn:auth-expired', onExpired);
         startProbe();
@@ -1515,6 +1543,14 @@ function AuthGate() {
     }, [clearProbeTimer, startProbe]);
 
     if (phase === 'authed') return <Shell />;
+    if (phase === 'expired') {
+        return <LoginLanding expired={{
+            title: t('auth.expired'),
+            body: locale === 'en'
+                ? 'Sign in again to return to the chat you were in. Unsent composer text saved in this tab will be restored only for the same account and chat, when available.'
+                : '请重新登录以回到刚才的会话；此标签页中未发送的输入仅会在同一账号、同一会话且可用时恢复。',
+        }} />;
+    }
     if (phase === 'guest') return <LoginLanding />;
     if (phase === 'unreachable') return <LoginLanding unreachable onRetry={startProbe} />;
     return <AuthSplash />;
