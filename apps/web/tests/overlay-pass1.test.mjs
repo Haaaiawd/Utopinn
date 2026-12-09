@@ -88,14 +88,46 @@ test('B09: Escape closes cmdk once and cannot fall through to a lower layer in t
     assert.match(cmdk, /s\.setCmdkOpen\(false\)/, 'cmdk Escape must actually close');
 });
 
-test('B09: closing cmdk returns focus to the recorded trigger with a label fallback', () => {
-    assert.match(cmdk, /triggerRef/, 'cmdk must record the last interacted control');
-    assert.match(cmdk, /wasOpenRef/, 'cmdk must track the open→closed transition');
-    assert.match(cmdk, /canRestoreFocus\(rec\)/, 'focus restore must validate the recorded trigger');
-    assert.match(cmdk, /focus\(\{ preventScroll: true \}\)/, 'focus must return without scrolling');
-    // trigger recording must not capture clicks inside the cmdk layer itself
-    assert.match(cmdk, /closest\('\[data-cmdk-root\]'\)/);
-    assert.match(overlays, /function findFocusableByLabel\(label: string\)/, 'label-based trigger fallback must exist');
+test('B09/review: closing cmdk uses the shared modal focus owner with visible-label fallbacks', () => {
+    assert.match(cmdk, /useOverlayModalFocus\(\{/, 'cmdk must use the shared modal focus owner');
+    assert.match(cmdk, /open: s\.cmdkOpen/, 'cmdk focus ownership tracks the real open state');
+    assert.match(cmdk, /initialFocus: 'input'/, 'cmdk initial focus remains the query input');
+    assert.match(cmdk, /fallbackLabels: \[t\('chrome\.search'\), t\('chrome\.toggleSidebar'\), t\('mob\.menu'\)\]/, 'hidden search buttons must fall through to a visible sidebar/menu control');
+    assert.match(overlays, /function restoreOverlayFocus\(trigger: HTMLElement \| null, fallbackLabels: string\[\]\)/, 'shared restore path must exist');
+    assert.match(overlays, /canRestoreFocus\(trigger\)/, 'focus restore must validate the recorded trigger');
+    assert.match(overlays, /firstVisibleFocusableControl\(\)/, 'last-ditch restore target must be a visible control');
+});
+
+test('review 0002: cmdk has a real localized in-dialog close button', () => {
+    assert.match(cmdk, /<button type="button" className="ghost-btn h-7 w-7 shrink-0" title=\{t\('wb\.close'\)\} aria-label=\{t\('wb\.close'\)\} onClick=\{\(\) => s\.setCmdkOpen\(false\)\}>/);
+    assert.ok(cmdk.indexOf(`aria-label={t('wb.close')}`) > cmdk.indexOf('>ESC</span>'), 'close button is rendered in the cmdk header next to the ESC hint');
+});
+
+test('review 0001: every aria-modal product dialog is owned by the modal focus stack', () => {
+    const hooks = (overlays.match(/useOverlayModalFocus\(\{/g) ?? []).length;
+    assert.ok(hooks >= 7, `expected settings(desktop+mobile)/import/char/new-chat/group/cmdk focus hooks, found ${hooks}`);
+    for (const marker of ['function ImportModal', 'function CharEditorModal', 'function NewChatModal', 'function GroupModal', 'function SettingsSheet', 'function MobileSettingsSheet', 'export function Cmdk']) {
+        const start = overlays.indexOf(marker);
+        assert.notEqual(start, -1, `${marker} must exist`);
+        const slice = overlays.slice(start, start + 12000);
+        assert.match(slice, /useOverlayModalFocus\(\{/, `${marker} must register with the focus owner`);
+        assert.match(slice, /ref=\{dialogRef\}/, `${marker} must expose its dialog root to the focus owner`);
+    }
+    assert.match(overlays, /document\.addEventListener\('keydown', onKeyDown, true\)/, 'top modal must trap Tab even when focus starts outside the dialog');
+    assert.match(overlays, /overlayModalLayerIsTop\(key\)/, 'only the top layer may own focus');
+});
+
+test('review 0003: restore visibility rejects clipped, opacity/pointer-hidden and unhittable controls', () => {
+    const start = overlays.indexOf('function canRestoreFocus');
+    const end = overlays.indexOf('function fallbackOverlayTrigger', start);
+    assert.ok(start >= 0 && end > start, 'canRestoreFocus block must exist');
+    const fn = overlays.slice(start, end);
+    assert.match(fn, /style\.pointerEvents === 'none'/);
+    assert.match(fn, /hasVisibleOpacity\(el\)/);
+    assert.match(fn, /rect\.width <= 1 \|\| rect\.height <= 1/);
+    assert.match(fn, /document\.elementFromPoint\(x, y\)/);
+    assert.match(fn, /hit === el \|\| el\.contains\(hit\)/);
+    assert.equal(fn.includes('hit.contains(el)'), false, 'an ancestor hit means the control itself is clipped/covered and must not count as visible');
 });
 
 test('B09: cmdk is a real labelled dialog with a Tab focus loop and labelled input', () => {

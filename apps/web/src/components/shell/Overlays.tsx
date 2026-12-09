@@ -91,9 +91,8 @@ export function resolveOverlayTabFocusIndex(state: {
     return null;
 }
 
-function trapOverlayTabKey(e: React.KeyboardEvent<HTMLElement>): void {
+function trapOverlayTabKeyWithin(root: HTMLElement, e: { key: string; shiftKey: boolean; preventDefault: () => void }): void {
     if (e.key !== 'Tab') return;
-    const root = e.currentTarget as HTMLElement;
     const items = overlayFocusableItems(root);
     if (items.length === 0) {
         e.preventDefault();
@@ -114,10 +113,38 @@ function trapOverlayTabKey(e: React.KeyboardEvent<HTMLElement>): void {
     }
 }
 
+function trapOverlayTabKey(e: React.KeyboardEvent<HTMLElement>): void {
+    trapOverlayTabKeyWithin(e.currentTarget as HTMLElement, e);
+}
+
+function hasVisibleOpacity(el: HTMLElement): boolean {
+    let node: HTMLElement | null = el;
+    while (node) {
+        const opacity = Number.parseFloat(getComputedStyle(node).opacity);
+        if (Number.isFinite(opacity) && opacity <= 0.05) return false;
+        node = node.parentElement;
+    }
+    return true;
+}
+
+/* 还焦可见性必须按真实命中判:侧栏收起动画中的按钮仍可能有非零
+   clientRects(宽度被父级 overflow/max-width 剪掉),单看矩形会把焦点送回
+   pointer-events:none 的隐藏搜索钮。中心命中只认控件自身或其子节点 —
+   祖先命中恰恰是“被裁掉/被遮住”的信号,不能吃。 */
 function canRestoreFocus(el: HTMLElement | null): el is HTMLElement {
-    return !!el?.isConnected
-        && !el.closest('[inert], [aria-hidden="true"]')
-        && el.getClientRects().length > 0;
+    if (!el?.isConnected
+        || el.closest('[inert], [aria-hidden="true"]')
+        || el.getClientRects().length === 0) return false;
+    const style = getComputedStyle(el);
+    if (style.display === 'none' || style.visibility !== 'visible' || style.pointerEvents === 'none') return false;
+    if (!hasVisibleOpacity(el)) return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 1 || rect.height <= 1) return false;
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) return false;
+    const hit = document.elementFromPoint(x, y);
+    return !!hit && (hit === el || el.contains(hit));
 }
 
 function fallbackOverlayTrigger(kind: 'drawer' | 'sheet', label: string): HTMLElement | null {
@@ -156,7 +183,152 @@ function sheetPanelFocusTarget(root: HTMLElement, newTabLabel: string): HTMLElem
     }) ?? null;
 }
 
+function firstVisibleFocusableControl(): HTMLElement | null {
+    return Array.from(document.querySelectorAll<HTMLElement>('button, [role="button"], a[href], input, select, textarea, [tabindex]'))
+        .find((el) => !el.hasAttribute('data-overlay-focus-guard') && el.tabIndex >= 0 && canRestoreFocus(el)) ?? null;
+}
+
+function restoreOverlayFocus(trigger: HTMLElement | null, fallbackLabels: string[]): void {
+    let target = canRestoreFocus(trigger) ? trigger : null;
+    if (!target) {
+        for (const label of fallbackLabels) {
+            target = findFocusableByLabel(label);
+            if (target) break;
+        }
+    }
+    (target ?? firstVisibleFocusableControl())?.focus({ preventScroll: true });
+}
+
 type HTMLElementRef<T extends HTMLElement = HTMLElement> = { current: T | null };
+
+type OverlayModalLayer = {
+    key: symbol;
+    rootRef: HTMLElementRef;
+    initialFocus?: string;
+};
+
+/* z 序不是推断题:打开顺序即层叠顺序。每个模态只在自己是最顶层时
+   抢焦/圈 Tab;上层卸载后先把焦点交给仍连接的下一层,实在没有下层才
+   按触发钮→label→首个可见控件回落。这样嵌套层不会把焦点偷回背景。 */
+const overlayModalLayers: OverlayModalLayer[] = [];
+
+function overlayModalLayerIsTop(key: symbol): boolean {
+    return overlayModalLayers[overlayModalLayers.length - 1]?.key === key;
+}
+
+function connectedTopOverlayModalLayer(): OverlayModalLayer | null {
+    for (let i = overlayModalLayers.length - 1; i >= 0; i -= 1) {
+        const layer = overlayModalLayers[i]!;
+        if (layer.rootRef.current?.isConnected) return layer;
+    }
+    return null;
+}
+
+function focusOverlayModalLayer(layer: OverlayModalLayer): boolean {
+    const root = layer.rootRef.current;
+    if (!root?.isConnected) return false;
+    if (root.contains(document.activeElement)) return true;
+    const initial = layer.initialFocus ? root.querySelector<HTMLElement>(layer.initialFocus) : null;
+    const target = initial ?? overlayFocusableItems(root)[0] ?? root;
+    target.focus({ preventScroll: true });
+    return true;
+}
+
+function useOverlayModalFocus(opts: {
+    open: boolean;
+    rootRef: HTMLElementRef;
+    initialFocus?: string;
+    restoreFocus?: boolean;
+    fallbackLabels?: string[];
+}): void {
+    const keyRef = useRef<symbol | null>(null);
+    if (keyRef.current === null) keyRef.current = Symbol('overlay-modal');
+    const wasOpenRef = useRef(false);
+    const triggerRef = useRef<HTMLElement | null>(null);
+    const openRef = useRef(opts.open);
+    openRef.current = opts.open;
+    const optsRef = useRef(opts);
+    optsRef.current = opts;
+
+    /* 记录“打开前”的最后交互控件。打开后层内点击(尤其关闭钮)不能覆盖
+       这个值,否则还焦目标会先指到已卸载的关闭钮。 */
+    useEffect(() => {
+        const record = (event: Event) => {
+            if (openRef.current || !(event.target instanceof Element)) return;
+            const el = event.target.closest('button, a[href], input, textarea, select, [role="button"]');
+            if (el instanceof HTMLElement) triggerRef.current = el;
+        };
+        const recordKey = (event: KeyboardEvent) => {
+            if (event.key === 'Enter' || event.key === ' ') record(event);
+        };
+        document.addEventListener('pointerdown', record, true);
+        document.addEventListener('click', record, true);
+        document.addEventListener('keydown', recordKey, true);
+        return () => {
+            document.removeEventListener('pointerdown', record, true);
+            document.removeEventListener('click', record, true);
+            document.removeEventListener('keydown', recordKey, true);
+        };
+    }, []);
+
+    /* 视口切换会让 desktop/mobile 两份模态宿主互换。卸载只负责出栈并
+       把焦点让给仍存活的下层;不在 cleanup 里碰背景(cleanup 早于 DOM
+       移除,命中测试会被自己的遮罩骗)。开→关转换由下面的 layout effect
+       在 DOM 更新后处理。 */
+    useLayoutEffect(() => () => {
+        const key = keyRef.current;
+        const index = overlayModalLayers.findIndex((layer) => layer.key === key);
+        if (index < 0) return;
+        const wasTop = index === overlayModalLayers.length - 1;
+        overlayModalLayers.splice(index, 1);
+        if (wasTop) {
+            const next = connectedTopOverlayModalLayer();
+            if (next) focusOverlayModalLayer(next);
+        }
+    }, []);
+
+    useLayoutEffect(() => {
+        const key = keyRef.current!;
+        if (opts.open) {
+            if (!wasOpenRef.current) {
+                const active = document.activeElement;
+                if (active instanceof HTMLElement && active !== document.body && !opts.rootRef.current?.contains(active)) {
+                    triggerRef.current = active;
+                }
+                overlayModalLayers.push({ key, rootRef: opts.rootRef, initialFocus: opts.initialFocus });
+            }
+            const layer = overlayModalLayers.find((item) => item.key === key);
+            if (layer && overlayModalLayerIsTop(key)) focusOverlayModalLayer(layer);
+        } else if (wasOpenRef.current) {
+            const index = overlayModalLayers.findIndex((layer) => layer.key === key);
+            const wasTop = index >= 0 && index === overlayModalLayers.length - 1;
+            if (index >= 0) overlayModalLayers.splice(index, 1);
+            if (wasTop) {
+                const next = connectedTopOverlayModalLayer();
+                if (next) focusOverlayModalLayer(next);
+                else if (opts.restoreFocus !== false) restoreOverlayFocus(triggerRef.current, opts.fallbackLabels ?? []);
+            }
+        }
+        wasOpenRef.current = opts.open;
+    }, [opts.open, opts.rootRef]);
+
+    /* document capture 而不是只挂 dialog 节点:打开首帧/程序性移动焦点
+       时 activeElement 可能仍在背景,Tab 也必须被最上层收回;非顶层一律
+       旁观,避免上下层监听互相抢焦。 */
+    useLayoutEffect(() => {
+        if (!opts.open) return;
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key !== 'Tab' || event.defaultPrevented) return;
+            const key = keyRef.current;
+            if (!key || !overlayModalLayerIsTop(key)) return;
+            const root = optsRef.current.rootRef.current;
+            if (!root?.isConnected) return;
+            trapOverlayTabKeyWithin(root, event);
+        };
+        document.addEventListener('keydown', onKeyDown, true);
+        return () => document.removeEventListener('keydown', onKeyDown, true);
+    }, [opts.open]);
+}
 
 function useMobileOverlayFocus<T extends HTMLElement>(opts: {
     open: boolean;
@@ -662,6 +834,12 @@ function ImportModal({ mobile }: { mobile?: boolean }) {
     const { t } = useI18n();
     const s = useShell();
     const ov = useOverlay();
+    const dialogRef = useRef<HTMLDivElement>(null);
+    useOverlayModalFocus({
+        open: ov.importOpen,
+        rootRef: dialogRef,
+        fallbackLabels: [t('chrome.toggleSidebar'), t('mob.menu')],
+    });
     const [tab, setTab] = useState<'files' | 'st'>('files');
     const [rows, setRows] = useState<Record<string, DraftRow>>({});
     const started = useRef(new Set<string>());
@@ -763,6 +941,7 @@ function ImportModal({ mobile }: { mobile?: boolean }) {
             onClick={closeImportModal}
         >
             <div
+                ref={dialogRef}
                 role="dialog"
                 aria-modal="true"
                 aria-label={t('ov.import.title')}
@@ -960,6 +1139,12 @@ function CharEditorModal({ mobile }: { mobile?: boolean }) {
     const s = useShell();
     const ov = useOverlay();
     const dir = ov.charEditor;
+    const dialogRef = useRef<HTMLDivElement>(null);
+    useOverlayModalFocus({
+        open: !!dir,
+        rootRef: dialogRef,
+        fallbackLabels: [t('chrome.toggleSidebar'), t('mob.menu')],
+    });
     const docR = useRemote(dir ? `char:${dir}` : null, () => (dir ? loadCharDoc(dir) : Promise.reject(new Error('no dir'))));
     const worldsR = useRemote(dir ? 'char-edit:worlds' : null, listWorlds);
     const data = docR.data ? cardData(docR.data) : null;
@@ -1026,6 +1211,7 @@ function CharEditorModal({ mobile }: { mobile?: boolean }) {
             onClick={closeCharEditor}
         >
             <div
+                ref={dialogRef}
                 role="dialog"
                 aria-modal="true"
                 aria-label={data?.name || card?.name || dir}
@@ -1118,6 +1304,12 @@ function NewChatModal({ mobile }: { mobile?: boolean }) {
     const { t } = useI18n();
     const s = useShell();
     const ov = useOverlay();
+    const dialogRef = useRef<HTMLDivElement>(null);
+    useOverlayModalFocus({
+        open: ov.newChatOpen,
+        rootRef: dialogRef,
+        fallbackLabels: [t('chrome.toggleSidebar'), t('mob.menu')],
+    });
     const [picker, setPicker] = useState(initialNewChatPickerState);
     const pickerRef = useRef(picker);
     const stageGroupRef = useRef<HTMLDivElement>(null);
@@ -1179,6 +1371,7 @@ function NewChatModal({ mobile }: { mobile?: boolean }) {
             onClick={closeNewChatModal}
         >
             <div
+                ref={dialogRef}
                 role="dialog"
                 aria-modal="true"
                 aria-label={t(selectedCard ? 'ov.newChat.stageTitle' : 'ov.newChat.title')}
@@ -1315,6 +1508,12 @@ function GroupModal({ mobile }: { mobile?: boolean }) {
     const { t } = useI18n();
     const s = useShell();
     const ov = useOverlay();
+    const dialogRef = useRef<HTMLDivElement>(null);
+    useOverlayModalFocus({
+        open: ov.groupOpen,
+        rootRef: dialogRef,
+        fallbackLabels: [t('chrome.toggleSidebar'), t('mob.menu')],
+    });
     const [name, setName] = useState('');
     const [picked, setPicked] = useState<Set<string>>(new Set());
     const [strategy, setStrategy] = useState<number>(0);
@@ -1368,6 +1567,7 @@ function GroupModal({ mobile }: { mobile?: boolean }) {
             onClick={closeGroupModal}
         >
             <div
+                ref={dialogRef}
                 role="dialog"
                 aria-modal="true"
                 aria-label={t('ov.group.title')}
@@ -1500,29 +1700,13 @@ export function Cmdk() {
     const s = useShell();
     const panels = useContribs('panel.type');
     const [q, setQ] = useState('');
-    /* 命令层只能经点击/键击打开,开前最后一个交互控件即触发钮;
-       层内点击不计(data-cmdk-root 排除),记录常住、开销与壳抽屉同款。 */
-    const triggerRef = useRef<HTMLElement | null>(null);
-    const wasOpenRef = useRef(false);
-
-    useEffect(() => {
-        const record = (event: Event) => {
-            if (!(event.target instanceof Element) || event.target.closest('[data-cmdk-root]')) return;
-            const el = event.target.closest('button, a[href], input, textarea, select, [role="button"]');
-            if (el instanceof HTMLElement) triggerRef.current = el;
-        };
-        const recordKey = (event: KeyboardEvent) => {
-            if (event.key === 'Enter' || event.key === ' ') record(event);
-        };
-        document.addEventListener('pointerdown', record, true);
-        document.addEventListener('click', record, true);
-        document.addEventListener('keydown', recordKey, true);
-        return () => {
-            document.removeEventListener('pointerdown', record, true);
-            document.removeEventListener('click', record, true);
-            document.removeEventListener('keydown', recordKey, true);
-        };
-    }, []);
+    const dialogRef = useRef<HTMLDivElement>(null);
+    useOverlayModalFocus({
+        open: s.cmdkOpen,
+        rootRef: dialogRef,
+        initialFocus: 'input',
+        fallbackLabels: [t('chrome.search'), t('chrome.toggleSidebar'), t('mob.menu')],
+    });
 
     /* ESC 收层:document 级监听 + preventDefault/stopPropagation —— 一次
        按键只关最上层,不再落到下层 window 监听(NewChatModal)或移动层
@@ -1539,19 +1723,6 @@ export function Cmdk() {
         return () => document.removeEventListener('keydown', onKey);
     }, [s.cmdkOpen, s.setCmdkOpen]);
 
-    /* 开→关转换才归还焦点:记录的触发钮仍可用 → 回它;已失活(抽屉收起/
-       域切换)→ 找回搜索钮,移动端再退到菜单钮。 */
-    useLayoutEffect(() => {
-        const was = wasOpenRef.current;
-        wasOpenRef.current = s.cmdkOpen;
-        if (!was || s.cmdkOpen) return;
-        const rec = triggerRef.current;
-        const target = canRestoreFocus(rec)
-            ? rec
-            : findFocusableByLabel(t('chrome.search')) ?? findFocusableByLabel(t('mob.menu'));
-        target?.focus({ preventScroll: true });
-    }, [s.cmdkOpen, t]);
-
     if (!s.cmdkOpen) return null;
     const qq = q.trim().toLowerCase();
     /* 规范稿 cmdk 两组:角色卡与会话(头像+card·title+形态)/ 右栏面板(截 4) */
@@ -1564,6 +1735,7 @@ export function Cmdk() {
     return (
         <div className="fixed inset-0 z-[85] flex items-start justify-center px-4 pt-20" style={{ background: 'rgba(0,0,0,0.52)', backdropFilter: 'blur(2px)' }} onClick={() => s.setCmdkOpen(false)}>
             <div
+                ref={dialogRef}
                 data-cmdk-root
                 role="dialog"
                 aria-modal="true"
@@ -1578,6 +1750,9 @@ export function Cmdk() {
                     <span className="text-[color:var(--fg-muted)]"><Icon name="search" size={16} /></span>
                     <input autoFocus aria-label={t('chrome.search')} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('cmdk.placeholder')} className="w-full bg-transparent text-[13.5px] text-[color:var(--fg-primary)] outline-none focus-visible:ring-2 focus-visible:ring-ring/50" />
                     <span className="font-mono-ui text-[10.5px] text-[color:var(--fg-muted)]">ESC</span>
+                    <button type="button" className="ghost-btn h-7 w-7 shrink-0" title={t('wb.close')} aria-label={t('wb.close')} onClick={() => s.setCmdkOpen(false)}>
+                        <Icon name="x" size={13} />
+                    </button>
                 </div>
                 <div className="max-h-72 space-y-3 overflow-y-auto p-2">
                     {sHits.length > 0 && (
@@ -2466,10 +2641,16 @@ function StAppearanceSection() {
 function SettingsSheet() {
     const { t } = useI18n();
     const s = useShell();
+    const dialogRef = useRef<HTMLDivElement>(null);
+    useOverlayModalFocus({
+        open: s.settingsOpen,
+        rootRef: dialogRef,
+        fallbackLabels: [t('settings.title'), t('chrome.toggleSidebar'), t('mob.menu')],
+    });
     if (!s.settingsOpen) return null;
     return (
         <div className="fixed inset-0 z-[80] flex items-center justify-center p-6" style={{ background: 'rgba(0,0,0,0.58)', backdropFilter: 'blur(4px)' }} onClick={s.closeSettings}>
-            <div role="dialog" aria-modal="true" aria-label={t('settings.title')} tabIndex={-1} className="flex h-[540px] w-full max-w-[760px] flex-row overflow-hidden rounded-2xl" style={{ background: 'var(--bg-workbench)', boxShadow: 'var(--shadow-float)' }} onClick={(e) => e.stopPropagation()}>
+            <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={t('settings.title')} tabIndex={-1} className="flex h-[540px] w-full max-w-[760px] flex-row overflow-hidden rounded-2xl" style={{ background: 'var(--bg-workbench)', boxShadow: 'var(--shadow-float)' }} onClick={(e) => e.stopPropagation()}>
                 <aside className="flex w-[192px] shrink-0 flex-col border-r border-[color:var(--border-hairline)]" style={{ background: 'var(--bg-sidebar)' }}>
                     <div className="flex h-12 shrink-0 items-center px-4"><span className="heading-tight text-[13.5px] font-semibold text-[color:var(--fg-primary)]">{t('settings.title')}</span></div>
                     <div className="flex flex-col gap-0.5 overflow-y-auto px-2 pb-4">
@@ -2503,6 +2684,12 @@ function SettingsSheet() {
 function MobileSettingsSheet() {
     const { t } = useI18n();
     const s = useShell();
+    const dialogRef = useRef<HTMLDivElement>(null);
+    useOverlayModalFocus({
+        open: s.settingsOpen,
+        rootRef: dialogRef,
+        fallbackLabels: [t('mob.menu'), t('settings.title')],
+    });
     const tabRowRef = useRef<HTMLDivElement>(null);
     const [edgeCue, setEdgeCue] = useState({ left: false, right: false });
     /* B10:390px 下六页签溢出横滚,尾签不可发现 —— 两端渐隐 + chevron
@@ -2526,7 +2713,7 @@ function MobileSettingsSheet() {
     }, [s.settingsOpen]);
     if (!s.settingsOpen) return null;
     return (
-        <div role="dialog" aria-modal="true" aria-label={t('settings.title')} className="absolute inset-0 z-[80] flex flex-col" style={{ background: 'var(--bg-workbench)' }}>
+        <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={t('settings.title')} tabIndex={-1} className="absolute inset-0 z-[80] flex flex-col" style={{ background: 'var(--bg-workbench)' }}>
             <header
                 className="flex h-12 shrink-0 items-center justify-between border-b px-3"
                 style={{ background: 'var(--bg-sidebar)', borderColor: 'var(--border-hairline)' }}
