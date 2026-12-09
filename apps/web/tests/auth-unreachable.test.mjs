@@ -20,7 +20,7 @@ const zhBlock = shell.slice(shell.indexOf('const zh:'), shell.indexOf('const en:
 const enBlock = shell.slice(shell.indexOf('const en:'), shell.indexOf('export const shellFeature'));
 
 test('AuthGate keeps unreachable as a first-class phase and does not compress the probe result', () => {
-    assert.match(app, /useState<'checking' \| 'authed' \| 'guest' \| 'unreachable'>\('checking'\)/);
+    assert.match(app, /useState<'checking' \| 'authed' \| 'guest' \| 'expired' \| 'unreachable'>\('checking'\)/);
     assert.match(app, /setPhase\(p\)/, 'probe result must land unchanged');
     assert.doesNotMatch(app, /setPhase\(p === 'authed' \? 'authed' : 'guest'\)/,
         'the old unreachable→guest compression must stay deleted');
@@ -45,7 +45,8 @@ test('unreachable gets LoginLanding retry props and never mounts Shell', () => {
 test('LoginLanding replaces the credential form in unreachable mode', () => {
     assert.match(landing, /unreachable\?: boolean/);
     assert.match(landing, /onRetry\?: \(\) => void/);
-    assert.match(landing, /data-auth-state=\{unreachable \? 'unreachable' : 'guest'\}/);
+    assert.match(landing, /data-auth-state=\{authState\}/);
+    assert.match(landing, /unreachable \? 'unreachable' : expired \? 'expired' : 'guest'/);
     const branch = landing.match(/\{unreachable \? \(([\s\S]*?)\n\s*\) : \(/);
     assert.ok(branch, 'unreachable conditional branch exists');
     assert.ok(!branch[1].includes('LoginGate'), 'unreachable branch must not render LoginGate');
