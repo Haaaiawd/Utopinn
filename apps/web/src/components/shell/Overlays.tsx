@@ -50,7 +50,7 @@ import {
 } from '../../features/shell';
 
 const mono = 'font-mono-ui';
-const inputCls = 'w-full rounded-lg px-2.5 text-[12px] outline-none';
+const inputCls = 'w-full rounded-lg px-2.5 text-[12px] outline-none focus-visible:ring-2 focus-visible:ring-ring/50';
 
 type MobileOverlayEscapeState = {
     drawerOpen: boolean;
@@ -91,9 +91,8 @@ export function resolveOverlayTabFocusIndex(state: {
     return null;
 }
 
-function trapOverlayTabKey(e: React.KeyboardEvent<HTMLElement>): void {
+function trapOverlayTabKeyWithin(root: HTMLElement, e: { key: string; shiftKey: boolean; preventDefault: () => void }): void {
     if (e.key !== 'Tab') return;
-    const root = e.currentTarget as HTMLElement;
     const items = overlayFocusableItems(root);
     if (items.length === 0) {
         e.preventDefault();
@@ -114,10 +113,38 @@ function trapOverlayTabKey(e: React.KeyboardEvent<HTMLElement>): void {
     }
 }
 
+function trapOverlayTabKey(e: React.KeyboardEvent<HTMLElement>): void {
+    trapOverlayTabKeyWithin(e.currentTarget as HTMLElement, e);
+}
+
+function hasVisibleOpacity(el: HTMLElement): boolean {
+    let node: HTMLElement | null = el;
+    while (node) {
+        const opacity = Number.parseFloat(getComputedStyle(node).opacity);
+        if (Number.isFinite(opacity) && opacity <= 0.05) return false;
+        node = node.parentElement;
+    }
+    return true;
+}
+
+/* 还焦可见性必须按真实命中判:侧栏收起动画中的按钮仍可能有非零
+   clientRects(宽度被父级 overflow/max-width 剪掉),单看矩形会把焦点送回
+   pointer-events:none 的隐藏搜索钮。中心命中只认控件自身或其子节点 —
+   祖先命中恰恰是“被裁掉/被遮住”的信号,不能吃。 */
 function canRestoreFocus(el: HTMLElement | null): el is HTMLElement {
-    return !!el?.isConnected
-        && !el.closest('[inert], [aria-hidden="true"]')
-        && el.getClientRects().length > 0;
+    if (!el?.isConnected
+        || el.closest('[inert], [aria-hidden="true"]')
+        || el.getClientRects().length === 0) return false;
+    const style = getComputedStyle(el);
+    if (style.display === 'none' || style.visibility !== 'visible' || style.pointerEvents === 'none') return false;
+    if (!hasVisibleOpacity(el)) return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 1 || rect.height <= 1) return false;
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) return false;
+    const hit = document.elementFromPoint(x, y);
+    return !!hit && (hit === el || el.contains(hit));
 }
 
 function fallbackOverlayTrigger(kind: 'drawer' | 'sheet', label: string): HTMLElement | null {
@@ -128,6 +155,20 @@ function fallbackOverlayTrigger(kind: 'drawer' | 'sheet', label: string): HTMLEl
         const text = (el.textContent ?? '').replace(/\s+/g, '');
         return el.title === label || text === label || (kind === 'sheet' && text.includes(label));
     }) ?? null;
+}
+
+/* 横滚标签条的边缘线索:两端都仍有剩余可滚量才亮渐隐箭头 —— 纯视觉
+   提示(渲染层 pointer-events:none/aria-hidden),不吞点击不挡控件。 */
+export function resolveScrollEdgeCue(state: { scrollLeft: number; clientWidth: number; scrollWidth: number }): { left: boolean; right: boolean } {
+    const max = Math.max(0, state.scrollWidth - state.clientWidth);
+    return { left: state.scrollLeft > 1, right: state.scrollLeft < max - 1 };
+}
+
+/* 焦点归还兜底:记录的触发钮已失活(抽屉收起/域切换)时,按 title 或
+   aria-label 找回仍可聚焦的同名按钮(桌面搜索钮 / 移动菜单钮)。 */
+function findFocusableByLabel(label: string): HTMLElement | null {
+    return Array.from(document.querySelectorAll<HTMLElement>('button, [role="button"]')).find((el) =>
+        canRestoreFocus(el) && (el.title === label || el.getAttribute('aria-label') === label)) ?? null;
 }
 
 function sheetPanelFocusTarget(root: HTMLElement, newTabLabel: string): HTMLElement | null {
@@ -142,7 +183,152 @@ function sheetPanelFocusTarget(root: HTMLElement, newTabLabel: string): HTMLElem
     }) ?? null;
 }
 
+function firstVisibleFocusableControl(): HTMLElement | null {
+    return Array.from(document.querySelectorAll<HTMLElement>('button, [role="button"], a[href], input, select, textarea, [tabindex]'))
+        .find((el) => !el.hasAttribute('data-overlay-focus-guard') && el.tabIndex >= 0 && canRestoreFocus(el)) ?? null;
+}
+
+function restoreOverlayFocus(trigger: HTMLElement | null, fallbackLabels: string[]): void {
+    let target = canRestoreFocus(trigger) ? trigger : null;
+    if (!target) {
+        for (const label of fallbackLabels) {
+            target = findFocusableByLabel(label);
+            if (target) break;
+        }
+    }
+    (target ?? firstVisibleFocusableControl())?.focus({ preventScroll: true });
+}
+
 type HTMLElementRef<T extends HTMLElement = HTMLElement> = { current: T | null };
+
+type OverlayModalLayer = {
+    key: symbol;
+    rootRef: HTMLElementRef;
+    initialFocus?: string;
+};
+
+/* z 序不是推断题:打开顺序即层叠顺序。每个模态只在自己是最顶层时
+   抢焦/圈 Tab;上层卸载后先把焦点交给仍连接的下一层,实在没有下层才
+   按触发钮→label→首个可见控件回落。这样嵌套层不会把焦点偷回背景。 */
+const overlayModalLayers: OverlayModalLayer[] = [];
+
+function overlayModalLayerIsTop(key: symbol): boolean {
+    return overlayModalLayers[overlayModalLayers.length - 1]?.key === key;
+}
+
+function connectedTopOverlayModalLayer(): OverlayModalLayer | null {
+    for (let i = overlayModalLayers.length - 1; i >= 0; i -= 1) {
+        const layer = overlayModalLayers[i]!;
+        if (layer.rootRef.current?.isConnected) return layer;
+    }
+    return null;
+}
+
+function focusOverlayModalLayer(layer: OverlayModalLayer): boolean {
+    const root = layer.rootRef.current;
+    if (!root?.isConnected) return false;
+    if (root.contains(document.activeElement)) return true;
+    const initial = layer.initialFocus ? root.querySelector<HTMLElement>(layer.initialFocus) : null;
+    const target = initial ?? overlayFocusableItems(root)[0] ?? root;
+    target.focus({ preventScroll: true });
+    return true;
+}
+
+function useOverlayModalFocus(opts: {
+    open: boolean;
+    rootRef: HTMLElementRef;
+    initialFocus?: string;
+    restoreFocus?: boolean;
+    fallbackLabels?: string[];
+}): void {
+    const keyRef = useRef<symbol | null>(null);
+    if (keyRef.current === null) keyRef.current = Symbol('overlay-modal');
+    const wasOpenRef = useRef(false);
+    const triggerRef = useRef<HTMLElement | null>(null);
+    const openRef = useRef(opts.open);
+    openRef.current = opts.open;
+    const optsRef = useRef(opts);
+    optsRef.current = opts;
+
+    /* 记录“打开前”的最后交互控件。打开后层内点击(尤其关闭钮)不能覆盖
+       这个值,否则还焦目标会先指到已卸载的关闭钮。 */
+    useEffect(() => {
+        const record = (event: Event) => {
+            if (openRef.current || !(event.target instanceof Element)) return;
+            const el = event.target.closest('button, a[href], input, textarea, select, [role="button"]');
+            if (el instanceof HTMLElement) triggerRef.current = el;
+        };
+        const recordKey = (event: KeyboardEvent) => {
+            if (event.key === 'Enter' || event.key === ' ') record(event);
+        };
+        document.addEventListener('pointerdown', record, true);
+        document.addEventListener('click', record, true);
+        document.addEventListener('keydown', recordKey, true);
+        return () => {
+            document.removeEventListener('pointerdown', record, true);
+            document.removeEventListener('click', record, true);
+            document.removeEventListener('keydown', recordKey, true);
+        };
+    }, []);
+
+    /* 视口切换会让 desktop/mobile 两份模态宿主互换。卸载只负责出栈并
+       把焦点让给仍存活的下层;不在 cleanup 里碰背景(cleanup 早于 DOM
+       移除,命中测试会被自己的遮罩骗)。开→关转换由下面的 layout effect
+       在 DOM 更新后处理。 */
+    useLayoutEffect(() => () => {
+        const key = keyRef.current;
+        const index = overlayModalLayers.findIndex((layer) => layer.key === key);
+        if (index < 0) return;
+        const wasTop = index === overlayModalLayers.length - 1;
+        overlayModalLayers.splice(index, 1);
+        if (wasTop) {
+            const next = connectedTopOverlayModalLayer();
+            if (next) focusOverlayModalLayer(next);
+        }
+    }, []);
+
+    useLayoutEffect(() => {
+        const key = keyRef.current!;
+        if (opts.open) {
+            if (!wasOpenRef.current) {
+                const active = document.activeElement;
+                if (active instanceof HTMLElement && active !== document.body && !opts.rootRef.current?.contains(active)) {
+                    triggerRef.current = active;
+                }
+                overlayModalLayers.push({ key, rootRef: opts.rootRef, initialFocus: opts.initialFocus });
+            }
+            const layer = overlayModalLayers.find((item) => item.key === key);
+            if (layer && overlayModalLayerIsTop(key)) focusOverlayModalLayer(layer);
+        } else if (wasOpenRef.current) {
+            const index = overlayModalLayers.findIndex((layer) => layer.key === key);
+            const wasTop = index >= 0 && index === overlayModalLayers.length - 1;
+            if (index >= 0) overlayModalLayers.splice(index, 1);
+            if (wasTop) {
+                const next = connectedTopOverlayModalLayer();
+                if (next) focusOverlayModalLayer(next);
+                else if (opts.restoreFocus !== false) restoreOverlayFocus(triggerRef.current, opts.fallbackLabels ?? []);
+            }
+        }
+        wasOpenRef.current = opts.open;
+    }, [opts.open, opts.rootRef]);
+
+    /* document capture 而不是只挂 dialog 节点:打开首帧/程序性移动焦点
+       时 activeElement 可能仍在背景,Tab 也必须被最上层收回;非顶层一律
+       旁观,避免上下层监听互相抢焦。 */
+    useLayoutEffect(() => {
+        if (!opts.open) return;
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key !== 'Tab' || event.defaultPrevented) return;
+            const key = keyRef.current;
+            if (!key || !overlayModalLayerIsTop(key)) return;
+            const root = optsRef.current.rootRef.current;
+            if (!root?.isConnected) return;
+            trapOverlayTabKeyWithin(root, event);
+        };
+        document.addEventListener('keydown', onKeyDown, true);
+        return () => document.removeEventListener('keydown', onKeyDown, true);
+    }, [opts.open]);
+}
 
 function useMobileOverlayFocus<T extends HTMLElement>(opts: {
     open: boolean;
@@ -540,10 +726,10 @@ export function MobileFrame() {
                                 </button>
                                 {/* 插件入口:移动端导航收敛 chat+hub,plugins 域无真视图 ——
                                     drawer 底直达 settings 插件页签(批量开关面,共享真数据)。 */}
-                                <button className="ghost-btn h-8 w-8 shrink-0" title={t('nav.plugins')} onClick={() => s.openSettings('plugins')}>
+                                <button className="ghost-btn h-8 w-8 shrink-0" title={t('nav.plugins')} aria-label={t('nav.plugins')} onClick={() => s.openSettings('plugins')}>
                                     <Icon name="plugins" size={16} />
                                 </button>
-                                <button className="ghost-btn h-8 w-8 shrink-0" onClick={() => { s.setMobileDrawer(false); s.openSettings('api'); }} title={t('settings.title')}>
+                                <button className="ghost-btn h-8 w-8 shrink-0" onClick={() => { s.setMobileDrawer(false); s.openSettings('api'); }} title={t('settings.title')} aria-label={t('settings.title')}>
                                     <Icon name="settings" size={16} />
                                 </button>
                             </div>
@@ -648,6 +834,12 @@ function ImportModal({ mobile }: { mobile?: boolean }) {
     const { t } = useI18n();
     const s = useShell();
     const ov = useOverlay();
+    const dialogRef = useRef<HTMLDivElement>(null);
+    useOverlayModalFocus({
+        open: ov.importOpen,
+        rootRef: dialogRef,
+        fallbackLabels: [t('chrome.toggleSidebar'), t('mob.menu')],
+    });
     const [tab, setTab] = useState<'files' | 'st'>('files');
     const [rows, setRows] = useState<Record<string, DraftRow>>({});
     const started = useRef(new Set<string>());
@@ -749,6 +941,11 @@ function ImportModal({ mobile }: { mobile?: boolean }) {
             onClick={closeImportModal}
         >
             <div
+                ref={dialogRef}
+                role="dialog"
+                aria-modal="true"
+                aria-label={t('ov.import.title')}
+                tabIndex={-1}
                 className={mobile
                     ? 'pop-in flex h-full w-full flex-col overflow-hidden'
                     : 'pop-in flex max-h-[82vh] w-full max-w-[540px] flex-col overflow-hidden rounded-2xl'}
@@ -757,11 +954,11 @@ function ImportModal({ mobile }: { mobile?: boolean }) {
             >
                 <div className="flex h-12 shrink-0 items-center justify-between border-b border-[color:var(--border-hairline)] px-4">
                     <span className="heading-tight text-[14px] font-medium text-[color:var(--fg-primary)]">{t('ov.import.title')}</span>
-                    <button className="ghost-btn h-7 w-7" onClick={closeImportModal}><Icon name="x" size={14} /></button>
+                    <button className="ghost-btn h-7 w-7" aria-label={t('wb.close')} onClick={closeImportModal}><Icon name="x" size={14} /></button>
                 </div>
                 <div className="flex shrink-0 gap-1 border-b border-[color:var(--border-hairline)] px-3 pt-2">
                     {(['files', 'st'] as const).map((tb) => (
-                        <button key={tb} className="rounded-t-md px-3 py-1.5 text-[12px]" style={tab === tb ? { background: 'var(--bg-active)', color: 'var(--fg-primary)' } : { color: 'var(--fg-muted)' }} onClick={() => setTab(tb)}>
+                        <button key={tb} aria-pressed={tab === tb} className="rounded-t-md px-3 py-1.5 text-[12px]" style={tab === tb ? { background: 'var(--bg-active)', color: 'var(--fg-primary)' } : { color: 'var(--fg-muted)' }} onClick={() => setTab(tb)}>
                             {t(`ov.import.tab.${tb}`)}
                         </button>
                     ))}
@@ -799,6 +996,7 @@ function ImportModal({ mobile }: { mobile?: boolean }) {
                                 <input
                                     value={stDir} onChange={(e) => setStDir(e.target.value)}
                                     placeholder={t('ov.import.stDirPh')}
+                                    aria-label={t('ov.import.stDirPh')}
                                     className={`${inputCls} h-8 flex-1 ${mono}`}
                                     style={{ background: 'var(--bg-surface)', color: 'var(--fg-primary)', border: '1px solid var(--border-hairline)' }}
                                     onKeyDown={(e) => { if (e.key === 'Enter') scan(); }}
@@ -807,7 +1005,19 @@ function ImportModal({ mobile }: { mobile?: boolean }) {
                                     {stBusy ? t('ov.import.scanning') : t('ov.import.scan')}
                                 </button>
                             </div>
-                            {stErr && <div className={`rounded-lg p-2.5 text-[11px] ${mono}`} style={{ background: 'var(--bg-surface)', color: 'var(--status-danger)' }}>{stErr}</div>}
+                            {/* B15 诚实声明:扫描只读,逐项导入需文件本体 ——
+                                不依赖扫描结果,先进页即见;附回文件页的真动作。 */}
+                            <div className="flex items-start gap-2.5 rounded-[10px] border px-3 py-2.5" style={{ borderColor: 'var(--border-hairline)', background: 'var(--bg-surface)' }}>
+                                <span className="mt-0.5 shrink-0" style={{ color: 'var(--status-warn)' }}><Icon name="warning" size={13} /></span>
+                                <div className="min-w-0 flex-1">
+                                    <div className="text-[11.5px] font-medium text-[color:var(--fg-secondary)]">{t('ov.import.stReadonly')}</div>
+                                    <div className="mt-0.5 text-[10.5px] leading-relaxed text-[color:var(--fg-faint)]">{t('ov.import.stNote')}</div>
+                                    <button type="button" className="ghost-btn mt-1.5 h-7 rounded-md px-2.5 text-[11.5px]" onClick={() => setTab('files')}>
+                                        {t('ov.import.stGoFiles')}
+                                    </button>
+                                </div>
+                            </div>
+                            {stErr && <div role="alert" className={`rounded-lg p-2.5 text-[11px] ${mono}`} style={{ background: 'var(--bg-surface)', color: 'var(--status-danger)' }}>{stErr}</div>}
                             {stRes && (
                                 <>
                                     <div className="flex flex-wrap gap-1.5">
@@ -831,7 +1041,6 @@ function ImportModal({ mobile }: { mobile?: boolean }) {
                                         ))}
                                         {!stRes.items.length && <div className="p-4 text-center text-[11.5px] text-[color:var(--fg-faint)]">{t('ov.import.stEmpty')}</div>}
                                     </div>
-                                    <p className="text-[10.5px] leading-relaxed text-[color:var(--fg-faint)]">{t('ov.import.stNote')}</p>
                                 </>
                             )}
                             {!stRes && !stErr && (
@@ -881,10 +1090,10 @@ function ImportPreviewCard({ draft, row, onConflict, onCommit, onRemove }: {
                     <div className="truncate text-[13px] font-medium text-[color:var(--fg-primary)]">{p?.targetName || p?.name || draft.name}</div>
                     <div className={`truncate text-[10px] text-[color:var(--fg-faint)] ${mono}`}>{draft.name}{p ? ` · ${p.kind}` : ''}{row?.mock ? ` · ${t('ov.import.mockBadge')}` : ''}</div>
                 </div>
-                <button className="ghost-btn h-6 w-6 shrink-0" onClick={onRemove} title={t('ov.import.remove')}><Icon name="x" size={11} /></button>
+                <button className="ghost-btn h-6 w-6 shrink-0" onClick={onRemove} title={t('ov.import.remove')} aria-label={t('ov.import.remove')}><Icon name="x" size={11} /></button>
             </div>
             {row?.loading && <div className={`text-[11px] text-[color:var(--fg-faint)] ${mono}`}>{t('ov.import.previewing')}</div>}
-            {row?.err && <div className={`rounded-md p-2 text-[10.5px] ${mono}`} style={{ background: 'var(--bg-active)', color: 'var(--status-danger)' }}>{row.err}</div>}
+            {row?.err && <div role="alert" className={`rounded-md p-2 text-[10.5px] ${mono}`} style={{ background: 'var(--bg-active)', color: 'var(--status-danger)' }}>{row.err}</div>}
             {p && (
                 <>
                     <div className="flex flex-wrap gap-1">
@@ -899,7 +1108,7 @@ function ImportPreviewCard({ draft, row, onConflict, onCommit, onRemove }: {
                             <div className="flex items-center gap-1.5">
                                 <span className="text-[10.5px]" style={{ color: 'var(--status-warn)' }}>{t('ov.import.conflict')}</span>
                                 {(['rename', 'overwrite', 'skip'] as const).map((c) => (
-                                    <button key={c} className="rounded-md px-1.5 py-0.5 text-[10.5px]" style={(row?.conflict ?? 'rename') === c ? { background: 'var(--bg-active)', color: 'var(--fg-primary)' } : { color: 'var(--fg-muted)' }} onClick={() => onConflict(c)}>
+                                    <button key={c} aria-pressed={(row?.conflict ?? 'rename') === c} className="rounded-md px-1.5 py-0.5 text-[10.5px]" style={(row?.conflict ?? 'rename') === c ? { background: 'var(--bg-active)', color: 'var(--fg-primary)' } : { color: 'var(--fg-muted)' }} onClick={() => onConflict(c)}>
                                         {t(`ov.import.pol.${c}`)}
                                     </button>
                                 ))}
@@ -930,6 +1139,12 @@ function CharEditorModal({ mobile }: { mobile?: boolean }) {
     const s = useShell();
     const ov = useOverlay();
     const dir = ov.charEditor;
+    const dialogRef = useRef<HTMLDivElement>(null);
+    useOverlayModalFocus({
+        open: !!dir,
+        rootRef: dialogRef,
+        fallbackLabels: [t('chrome.toggleSidebar'), t('mob.menu')],
+    });
     const docR = useRemote(dir ? `char:${dir}` : null, () => (dir ? loadCharDoc(dir) : Promise.reject(new Error('no dir'))));
     const worldsR = useRemote(dir ? 'char-edit:worlds' : null, listWorlds);
     const data = docR.data ? cardData(docR.data) : null;
@@ -996,6 +1211,11 @@ function CharEditorModal({ mobile }: { mobile?: boolean }) {
             onClick={closeCharEditor}
         >
             <div
+                ref={dialogRef}
+                role="dialog"
+                aria-modal="true"
+                aria-label={data?.name || card?.name || dir}
+                tabIndex={-1}
                 className={mobile
                     ? 'pop-in flex h-full w-full flex-col overflow-hidden'
                     : 'pop-in flex max-h-[82vh] w-full max-w-[600px] flex-col overflow-hidden rounded-2xl'}
@@ -1018,7 +1238,7 @@ function CharEditorModal({ mobile }: { mobile?: boolean }) {
                                 {saving ? t('panel.notes.saving') : t('stage.edit.save')}
                             </button>
                         )}
-                        <button className="ghost-btn h-7 w-7 shrink-0" onClick={closeCharEditor}><Icon name="x" size={14} /></button>
+                        <button className="ghost-btn h-7 w-7 shrink-0" aria-label={t('wb.close')} onClick={closeCharEditor}><Icon name="x" size={14} /></button>
                     </div>
                 </div>
                 <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-4">
@@ -1028,15 +1248,15 @@ function CharEditorModal({ mobile }: { mobile?: boolean }) {
                         <>
                             <div>
                                 <div className="mb-1 text-[10.5px] font-medium uppercase tracking-[0.06em] text-[color:var(--fg-faint)]">{t('ov.char.name')}</div>
-                                <input value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} className={`${inputCls} h-8`} style={fieldStyle} />
+                                <input value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} aria-label={t('ov.char.name')} className={`${inputCls} h-8`} style={fieldStyle} />
                             </div>
                             <div>
                                 <div className="mb-1 text-[10.5px] font-medium uppercase tracking-[0.06em] text-[color:var(--fg-faint)]">{t('ov.char.desc')}</div>
-                                <textarea value={descDraft} onChange={(e) => setDescDraft(e.target.value)} rows={6} className={`w-full resize-y rounded-lg p-2.5 text-[12px] leading-relaxed outline-none ${mono}`} style={fieldStyle} />
+                                <textarea value={descDraft} onChange={(e) => setDescDraft(e.target.value)} rows={6} aria-label={t('ov.char.desc')} className={`w-full resize-y rounded-lg p-2.5 text-[12px] leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${mono}`} style={fieldStyle} />
                             </div>
                             <div>
                                 <div className="mb-1 text-[10.5px] font-medium uppercase tracking-[0.06em] text-[color:var(--fg-faint)]">{t('ov.char.first')}</div>
-                                <textarea value={firstDraft} onChange={(e) => setFirstDraft(e.target.value)} rows={4} className={`w-full resize-y rounded-lg p-2.5 text-[12px] leading-relaxed outline-none ${mono}`} style={fieldStyle} />
+                                <textarea value={firstDraft} onChange={(e) => setFirstDraft(e.target.value)} rows={4} aria-label={t('ov.char.first')} className={`w-full resize-y rounded-lg p-2.5 text-[12px] leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${mono}`} style={fieldStyle} />
                             </div>
                             <div>
                                 <div className="mb-1 flex items-center justify-between text-[10.5px] font-medium uppercase tracking-[0.06em] text-[color:var(--fg-faint)]">
@@ -1046,7 +1266,8 @@ function CharEditorModal({ mobile }: { mobile?: boolean }) {
                                 <select
                                     value={worldDraft}
                                     onChange={(e) => setWorldDraft(e.target.value)}
-                                    className={`h-8 w-full rounded-lg px-2.5 text-[12px] outline-none ${mono}`}
+                                    aria-label={t('ov.char.world')}
+                                    className={`h-8 w-full rounded-lg px-2.5 text-[12px] outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${mono}`}
                                     style={fieldStyle}
                                 >
                                     <option value="">{t('ov.char.worldNone')}</option>
@@ -1083,6 +1304,12 @@ function NewChatModal({ mobile }: { mobile?: boolean }) {
     const { t } = useI18n();
     const s = useShell();
     const ov = useOverlay();
+    const dialogRef = useRef<HTMLDivElement>(null);
+    useOverlayModalFocus({
+        open: ov.newChatOpen,
+        rootRef: dialogRef,
+        fallbackLabels: [t('chrome.toggleSidebar'), t('mob.menu')],
+    });
     const [picker, setPicker] = useState(initialNewChatPickerState);
     const pickerRef = useRef(picker);
     const stageGroupRef = useRef<HTMLDivElement>(null);
@@ -1144,6 +1371,11 @@ function NewChatModal({ mobile }: { mobile?: boolean }) {
             onClick={closeNewChatModal}
         >
             <div
+                ref={dialogRef}
+                role="dialog"
+                aria-modal="true"
+                aria-label={t(selectedCard ? 'ov.newChat.stageTitle' : 'ov.newChat.title')}
+                tabIndex={-1}
                 className={mobile
                     ? 'pop-in flex h-full w-full flex-col overflow-hidden'
                     : 'pop-in flex max-h-[82vh] w-full max-w-[620px] flex-col overflow-hidden rounded-2xl'}
@@ -1276,6 +1508,12 @@ function GroupModal({ mobile }: { mobile?: boolean }) {
     const { t } = useI18n();
     const s = useShell();
     const ov = useOverlay();
+    const dialogRef = useRef<HTMLDivElement>(null);
+    useOverlayModalFocus({
+        open: ov.groupOpen,
+        rootRef: dialogRef,
+        fallbackLabels: [t('chrome.toggleSidebar'), t('mob.menu')],
+    });
     const [name, setName] = useState('');
     const [picked, setPicked] = useState<Set<string>>(new Set());
     const [strategy, setStrategy] = useState<number>(0);
@@ -1321,7 +1559,7 @@ function GroupModal({ mobile }: { mobile?: boolean }) {
             .finally(() => setBusy(false));
     };
 
-    const selCls = 'w-full rounded-lg border border-[color:var(--border-hairline)] bg-[color:var(--bg-surface)] px-2.5 py-2 text-[12px] text-[color:var(--fg-primary)] outline-none';
+    const selCls = 'w-full rounded-lg border border-[color:var(--border-hairline)] bg-[color:var(--bg-surface)] px-2.5 py-2 text-[12px] text-[color:var(--fg-primary)] outline-none focus-visible:ring-2 focus-visible:ring-ring/50';
     return (
         <div
             className={`${mobile ? 'absolute' : 'fixed'} inset-0 z-[82] flex items-center justify-center bg-black/50 ${mobile ? '' : 'p-4'}`}
@@ -1329,6 +1567,11 @@ function GroupModal({ mobile }: { mobile?: boolean }) {
             onClick={closeGroupModal}
         >
             <div
+                ref={dialogRef}
+                role="dialog"
+                aria-modal="true"
+                aria-label={t('ov.group.title')}
+                tabIndex={-1}
                 className={mobile
                     ? 'pop-in flex h-full w-full flex-col overflow-hidden'
                     : 'pop-in flex max-h-[82vh] w-full max-w-[560px] flex-col overflow-hidden rounded-2xl'}
@@ -1337,7 +1580,7 @@ function GroupModal({ mobile }: { mobile?: boolean }) {
             >
                 <div className="flex h-12 shrink-0 items-center justify-between border-b border-[color:var(--border-hairline)] px-4">
                     <span className="heading-tight text-[14px] font-medium text-[color:var(--fg-primary)]">{t('ov.group.title')}</span>
-                    <button className="ghost-btn h-7 w-7" onClick={closeGroupModal}><Icon name="x" size={14} /></button>
+                    <button className="ghost-btn h-7 w-7" aria-label={t('wb.close')} onClick={closeGroupModal}><Icon name="x" size={14} /></button>
                 </div>
                 <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
                     {!s.live && <div className="rounded-lg border border-[color:var(--border-hairline)] bg-[color:var(--bg-surface)] px-3 py-2 text-[11.5px] text-[color:var(--fg-muted)]">{t('status.stub')}</div>}
@@ -1349,6 +1592,7 @@ function GroupModal({ mobile }: { mobile?: boolean }) {
                             value={name}
                             onChange={(e) => setName(e.target.value)}
                             placeholder={t('ov.group.namePh')}
+                            aria-label={t('ov.group.name')}
                             autoFocus
                         />
                     </div>
@@ -1365,7 +1609,7 @@ function GroupModal({ mobile }: { mobile?: boolean }) {
                                     const key = memberKey(c);
                                     const on = picked.has(key);
                                     return (
-                                        <button key={c.charDir} type="button" className="inset-row inset-row-btn w-full" onClick={() => toggle(key)}>
+                                        <button key={c.charDir} type="button" aria-pressed={on} className="inset-row inset-row-btn w-full" onClick={() => toggle(key)}>
                                             <span className="char-avatar-ring h-7 w-7 shrink-0">
                                                 <img src={c.avatar ? charImageUrl(c.avatar) : builtinCoverSrc(c.charDir)} alt="" className="h-full w-full object-cover" onError={charImgFallback} data-cover-key={c.charDir} />
                                             </span>
@@ -1412,25 +1656,25 @@ function GroupModal({ mobile }: { mobile?: boolean }) {
                                 <div className="text-[12.5px] text-[color:var(--fg-primary)]">{t('ov.group.selfResp')}</div>
                                 <div className="text-[10.5px] text-[color:var(--fg-muted)]">{t('ov.group.selfResp.desc')}</div>
                             </div>
-                            <button type="button" className="sh-switch" data-checked={selfResp || undefined} onClick={() => setSelfResp((v) => !v)}><span className="sh-switch-thumb" /></button>
+                            <button type="button" role="switch" aria-checked={selfResp} aria-label={t('ov.group.selfResp')} className="sh-switch" data-checked={selfResp || undefined} onClick={() => setSelfResp((v) => !v)}><span className="sh-switch-thumb" /></button>
                         </div>
                     </div>
                     {genMode !== 0 && (
                         <div className="grid grid-cols-2 gap-3">
                             <div>
                                 <div className="pb-1.5 text-[11px] font-medium text-[color:var(--fg-muted)]">{t('ov.group.joinPre')}</div>
-                                <input className={inputCls} style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-hairline)', color: 'var(--fg-primary)', height: 34 }} value={joinPre} onChange={(e) => setJoinPre(e.target.value)} placeholder="\n" />
+                                <input className={inputCls} style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-hairline)', color: 'var(--fg-primary)', height: 34 }} value={joinPre} onChange={(e) => setJoinPre(e.target.value)} placeholder="\n" aria-label={t('ov.group.joinPre')} />
                             </div>
                             <div>
                                 <div className="pb-1.5 text-[11px] font-medium text-[color:var(--fg-muted)]">{t('ov.group.joinSuf')}</div>
-                                <input className={inputCls} style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-hairline)', color: 'var(--fg-primary)', height: 34 }} value={joinSuf} onChange={(e) => setJoinSuf(e.target.value)} placeholder="\n" />
+                                <input className={inputCls} style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-hairline)', color: 'var(--fg-primary)', height: 34 }} value={joinSuf} onChange={(e) => setJoinSuf(e.target.value)} placeholder="\n" aria-label={t('ov.group.joinSuf')} />
                             </div>
                         </div>
                     )}
-                    {err && <div className="rounded-lg px-3 py-2 text-[11.5px]" style={{ background: 'rgba(248,113,113,0.09)', color: 'var(--status-danger)' }}>{err}</div>}
+                    {err && <div role="alert" className="rounded-lg px-3 py-2 text-[11.5px]" style={{ background: 'rgba(248,113,113,0.09)', color: 'var(--status-danger)' }}>{err}</div>}
                 </div>
                 <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[color:var(--border-hairline)] px-4 py-3">
-                    <button className="ghost-btn h-8 px-3 text-[12px]" onClick={closeGroupModal}>{t('ov.char.cancel')}</button>
+                    <button className="ghost-btn h-8 px-3 text-[12px]" onClick={closeGroupModal}>{t('stage.edit.cancel')}</button>
                     <button
                         className="h-8 rounded-lg px-4 text-[12px] font-medium transition-opacity"
                         style={{ background: 'var(--brand)', color: 'var(--brand-fg)', opacity: canCreate ? 1 : 0.45 }}
@@ -1446,7 +1690,9 @@ function GroupModal({ mobile }: { mobile?: boolean }) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Cmdk —— 命令面板(原样保留)                                             */
+/* Cmdk —— 命令面板。B09:层内标明 ESC 就得真收 —— document 级 Escape    */
+/* 监听(preventDefault+stopPropagation,同键不落下层);关闭后焦点归还     */
+/* 触发钮(记录的最后交互控件,失活则按 title/aria-label 找回搜索钮)。      */
 /* ------------------------------------------------------------------ */
 
 export function Cmdk() {
@@ -1454,6 +1700,29 @@ export function Cmdk() {
     const s = useShell();
     const panels = useContribs('panel.type');
     const [q, setQ] = useState('');
+    const dialogRef = useRef<HTMLDivElement>(null);
+    useOverlayModalFocus({
+        open: s.cmdkOpen,
+        rootRef: dialogRef,
+        initialFocus: 'input',
+        fallbackLabels: [t('chrome.search'), t('chrome.toggleSidebar'), t('mob.menu')],
+    });
+
+    /* ESC 收层:document 级监听 + preventDefault/stopPropagation —— 一次
+       按键只关最上层,不再落到下层 window 监听(NewChatModal)或移动层
+       Escape 路由;defaultPrevented 尊重已被消费的键。 */
+    useEffect(() => {
+        if (!s.cmdkOpen) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape' || e.defaultPrevented) return;
+            e.preventDefault();
+            e.stopPropagation();
+            s.setCmdkOpen(false);
+        };
+        document.addEventListener('keydown', onKey);
+        return () => document.removeEventListener('keydown', onKey);
+    }, [s.cmdkOpen, s.setCmdkOpen]);
+
     if (!s.cmdkOpen) return null;
     const qq = q.trim().toLowerCase();
     /* 规范稿 cmdk 两组:角色卡与会话(头像+card·title+形态)/ 右栏面板(截 4) */
@@ -1465,11 +1734,25 @@ export function Cmdk() {
         p.category !== 'hidden' && (!qq || t(`panel.type.${p.type}`).toLowerCase().includes(qq) || p.type.includes(qq)));
     return (
         <div className="fixed inset-0 z-[85] flex items-start justify-center px-4 pt-20" style={{ background: 'rgba(0,0,0,0.52)', backdropFilter: 'blur(2px)' }} onClick={() => s.setCmdkOpen(false)}>
-            <div className="w-full max-w-[480px] overflow-hidden rounded-2xl" style={{ background: 'var(--bg-elevated)', boxShadow: 'var(--shadow-float)' }} onClick={(e) => e.stopPropagation()}>
+            <div
+                ref={dialogRef}
+                data-cmdk-root
+                role="dialog"
+                aria-modal="true"
+                aria-label={t('chrome.search')}
+                tabIndex={-1}
+                className="w-full max-w-[480px] overflow-hidden rounded-2xl"
+                style={{ background: 'var(--bg-elevated)', boxShadow: 'var(--shadow-float)' }}
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={trapOverlayTabKey}
+            >
                 <div className="flex h-12 items-center gap-2.5 border-b border-[color:var(--border-hairline)] px-4">
                     <span className="text-[color:var(--fg-muted)]"><Icon name="search" size={16} /></span>
-                    <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('cmdk.placeholder')} className="w-full bg-transparent text-[13.5px] text-[color:var(--fg-primary)] outline-none" />
+                    <input autoFocus aria-label={t('chrome.search')} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('cmdk.placeholder')} className="w-full bg-transparent text-[13.5px] text-[color:var(--fg-primary)] outline-none focus-visible:ring-2 focus-visible:ring-ring/50" />
                     <span className="font-mono-ui text-[10.5px] text-[color:var(--fg-muted)]">ESC</span>
+                    <button type="button" className="ghost-btn h-7 w-7 shrink-0" title={t('wb.close')} aria-label={t('wb.close')} onClick={() => s.setCmdkOpen(false)}>
+                        <Icon name="x" size={13} />
+                    </button>
                 </div>
                 <div className="max-h-72 space-y-3 overflow-y-auto p-2">
                     {sHits.length > 0 && (
@@ -1672,7 +1955,7 @@ function ProfileEditor({ profile, secrets, done }: {
                 <div className="inset-group">
                 {/* 头:返回 + 名(就地当标题)。 */}
                 <div className="inset-row">
-                    <button type="button" className="ghost-btn h-7 w-7 shrink-0" disabled={busy} title={t('stage.edit.cancel')} onClick={done}>
+                    <button type="button" className="ghost-btn h-7 w-7 shrink-0" disabled={busy} title={t('stage.edit.cancel')} aria-label={t('stage.edit.cancel')} onClick={done}>
                         <Icon name="arrowLeft" size={14} />
                     </button>
                     <input
@@ -1680,6 +1963,7 @@ function ProfileEditor({ profile, secrets, done }: {
                         onChange={(e) => setName(e.target.value)}
                         disabled={busy}
                         placeholder={t('st.conn.namePh')}
+                        aria-label={t('st.conn.namePh')}
                         className="h-8 min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 text-[13px] font-medium text-[color:var(--fg-primary)] outline-none focus:border-[color:var(--border-hairline)] focus:bg-[color:var(--bg-canvas)]"
                     />
                 </div>
@@ -1691,6 +1975,7 @@ function ProfileEditor({ profile, secrets, done }: {
                             <button
                                 key={f}
                                 type="button"
+                                aria-pressed={format === f}
                                 className="h-7 rounded-lg px-2.5 text-[11.5px] font-medium transition-colors"
                                 style={segBtn(format === f)}
                                 disabled={busy}
@@ -1709,6 +1994,7 @@ function ProfileEditor({ profile, secrets, done }: {
                             <button
                                 key={p.id}
                                 type="button"
+                                aria-pressed={presetId === p.id}
                                 className="h-6 rounded-md px-2 text-[10.5px] font-medium transition-colors"
                                 style={segBtn(presetId === p.id)}
                                 disabled={busy}
@@ -1739,7 +2025,8 @@ function ProfileEditor({ profile, secrets, done }: {
                         onChange={(e) => setBaseUrl(e.target.value)}
                         disabled={busy}
                         placeholder={format === 'anthropic' ? t('st.conn.basePh') : 'https://api.example.com/v1'}
-                        className={`h-8 min-w-0 flex-1 rounded-lg border border-[color:var(--border-hairline)] bg-[color:var(--bg-canvas)] px-2.5 text-xs text-[color:var(--fg-primary)] outline-none ${mono}`}
+                        aria-label="Base URL"
+                        className={`h-8 min-w-0 flex-1 rounded-lg border border-[color:var(--border-hairline)] bg-[color:var(--bg-canvas)] px-2.5 text-xs text-[color:var(--fg-primary)] outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${mono}`}
                     />
                 </div>
                 {/* API Key:掩码状态 + 新值(保存时先写 secrets 池再存引用)。 */}
@@ -1761,7 +2048,8 @@ function ProfileEditor({ profile, secrets, done }: {
                         disabled={busy}
                         type="password"
                         placeholder={entry || shared ? t('st.conn.secretKeepPh') : t('st.conn.secretPh')}
-                        className={`h-8 min-w-0 flex-1 rounded-lg border border-[color:var(--border-hairline)] bg-[color:var(--bg-canvas)] px-2.5 text-xs text-[color:var(--fg-primary)] outline-none ${mono}`}
+                        aria-label={t('st.conn.secretLabel')}
+                        className={`h-8 min-w-0 flex-1 rounded-lg border border-[color:var(--border-hairline)] bg-[color:var(--bg-canvas)] px-2.5 text-xs text-[color:var(--fg-primary)] outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${mono}`}
                     />
                 </div>
                 {/* 探测行:草稿直测;ok 后上游清单灌进下方勾选面。 */}
@@ -1808,6 +2096,7 @@ function ProfileEditor({ profile, secrets, done }: {
                                 <button
                                     key={id}
                                     type="button"
+                                    aria-pressed={on}
                                     className="inset-row-btn flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left"
                                     onClick={() => toggleCheck(id)}
                                 >
@@ -1835,7 +2124,7 @@ function ProfileEditor({ profile, secrets, done }: {
                             {manual.map((id) => (
                                 <span key={id} className={`flex h-6 items-center gap-1 rounded-md px-1.5 text-[10.5px] ${mono}`} style={{ background: 'var(--bg-active)', color: 'var(--fg-secondary)' }}>
                                     {id}
-                                    <button type="button" className="text-[color:var(--fg-faint)] hover:text-[color:var(--status-danger)]" disabled={busy} onClick={() => setManual((prev) => prev.filter((x) => x !== id))}>
+                                    <button type="button" className="text-[color:var(--fg-faint)] hover:text-[color:var(--status-danger)]" aria-label={t('st.conn.manualRemove')} disabled={busy} onClick={() => setManual((prev) => prev.filter((x) => x !== id))}>
                                         <Icon name="x" size={10} />
                                     </button>
                                 </span>
@@ -1849,7 +2138,8 @@ function ProfileEditor({ profile, secrets, done }: {
                         onBlur={addManual}
                         disabled={busy}
                         placeholder={t('st.conn.manualPh')}
-                        className={`h-8 min-w-0 flex-1 rounded-lg border border-[color:var(--border-hairline)] bg-[color:var(--bg-canvas)] px-2.5 text-xs text-[color:var(--fg-primary)] outline-none ${mono}`}
+                        aria-label={t('st.conn.manualLabel')}
+                        className={`h-8 min-w-0 flex-1 rounded-lg border border-[color:var(--border-hairline)] bg-[color:var(--bg-canvas)] px-2.5 text-xs text-[color:var(--fg-primary)] outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${mono}`}
                     />
                 </div>
                 {/* 停用开关:停用档不进派发、不进模型并集。 */}
@@ -1857,7 +2147,7 @@ function ProfileEditor({ profile, secrets, done }: {
                     <div className="min-w-0">
                         <div className="text-[12px] font-medium text-[color:var(--fg-primary)]">{t('st.conn.disableLabel')}</div>
                     </div>
-                    <button type="button" className="sh-switch" data-checked={disabled || undefined} disabled={busy} onClick={() => setDisabled(!disabled)}>
+                    <button type="button" role="switch" aria-checked={disabled} aria-label={t('st.conn.disableLabel')} className="sh-switch" data-checked={disabled || undefined} disabled={busy} onClick={() => setDisabled(!disabled)}>
                         <span className="sh-switch-thumb" />
                     </button>
                 </div>
@@ -1977,7 +2267,7 @@ function ConnectionSection() {
                                     {` · ${nModels} ${t('st.conn.modelLabel')}`}
                                 </div>
                             </div>
-                            <button type="button" className="ghost-btn h-7 w-7 shrink-0" disabled={busy} title={t('st.conn.edit')} onClick={() => setEditing(p.id)}>
+                            <button type="button" className="ghost-btn h-7 w-7 shrink-0" disabled={busy} title={t('st.conn.edit')} aria-label={`${t('st.conn.edit')} ${p.name}`} onClick={() => setEditing(p.id)}>
                                 <Icon name="pencil" size={12} />
                             </button>
                             <button
@@ -1986,6 +2276,7 @@ function ConnectionSection() {
                                 style={{ color: delArm === p.id ? 'var(--brand-fg)' : 'var(--status-danger)', background: delArm === p.id ? 'var(--status-danger)' : undefined }}
                                 disabled={busy}
                                 title={t('st.conn.delete')}
+                                aria-label={`${delArm === p.id ? t('st.conn.delConfirm') : t('st.conn.delete')} ${p.name}`}
                                 onClick={() => { if (delArm === p.id) actDelete(p.id); else { setDelArm(p.id); setTimeout(() => setDelArm((cur) => (cur === p.id ? null : cur)), 2500); } }}
                             >
                                 {delArm === p.id ? t('st.conn.delConfirm') : <Icon name="trash" size={12} />}
@@ -2021,12 +2312,12 @@ function ConnectionSection() {
                                 <div className={`truncate text-[11.5px] font-medium text-[color:var(--fg-primary)] ${mono}`}>{key}{en.label ? <span className="ml-1.5 text-[10px] font-normal text-[color:var(--fg-muted)]">{en.label}</span> : null}</div>
                                 <div className={`truncate text-[10px] text-[color:var(--fg-faint)] ${mono}`}>{en.value}{en.active ? ` · ${t('st.secrets.active')}` : ''}</div>
                             </div>
-                            <button className="ghost-btn h-6 w-6 shrink-0" disabled={busy} title={t('st.secrets.delete')} onClick={() => actListSecret(() => deleteSecret(key, en.id))} style={{ color: 'var(--status-danger)' }}>
+                            <button className="ghost-btn h-6 w-6 shrink-0" disabled={busy} title={t('st.secrets.delete')} aria-label={t('st.secrets.delete')} onClick={() => actListSecret(() => deleteSecret(key, en.id))} style={{ color: 'var(--status-danger)' }}>
                                 <Icon name="trash" size={11} />
                             </button>
                         </div>
                     )))}
-                    {secrets.error && <div className="inset-row"><span className={`break-all text-[10.5px] ${mono}`} style={{ color: 'var(--status-danger)' }}>{secrets.error}</span></div>}
+                    {secrets.error && <div className="inset-row" role="alert"><span className={`break-all text-[10.5px] ${mono}`} style={{ color: 'var(--status-danger)' }}>{secrets.error}</span></div>}
                 </div>
             )}
         </div>
@@ -2073,7 +2364,8 @@ function AccountSection() {
                             onChange={(e) => setNameVal(e.target.value)}
                             onKeyDown={(e) => { if (e.key === 'Enter') saveName(); }}
                             disabled={busy}
-                            className="h-7 w-[160px] rounded-lg border border-[color:var(--border-hairline)] bg-[color:var(--bg-canvas)] px-2 text-xs text-[color:var(--fg-primary)] outline-none"
+                            aria-label={t('studio.persona.namePh')}
+                            className="h-7 w-[160px] rounded-lg border border-[color:var(--border-hairline)] bg-[color:var(--bg-canvas)] px-2 text-xs text-[color:var(--fg-primary)] outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                         />
                         {nameVal.trim() !== me.name && nameVal.trim() && (
                             <button
@@ -2114,19 +2406,19 @@ function SettingsTabContent() {
     /* plugins 页签与插件页共享 PluginsSections(规范稿 renderPluginsSections
        两处用)—— full 模式无视 pluginsNav 过滤,三段全出。 */
     const serverPlugins = useServerPlugins();
-    const sw = (on: boolean, fn: () => void) => <button className="sh-switch" data-checked={on || undefined} onClick={fn}><span className="sh-switch-thumb" /></button>;
+    const sw = (on: boolean, fn: () => void, label: string) => <button type="button" role="switch" aria-checked={on} aria-label={label} className="sh-switch" data-checked={on || undefined} onClick={fn}><span className="sh-switch-thumb" /></button>;
     const rowLbl = 'text-[12px] text-[color:var(--fg-secondary)]';
     return (
         <>
             {s.settingsTab === 'api' && <ConnectionSection />}
                         {s.settingsTab === 'chat' && (
                             <div className="inset-group">
-                                <div className="inset-row"><span className={rowLbl}>{t('st.renderCount')}</span><input type="range" min={5} max={200} step={5} value={cs.renderCount} onChange={(e) => s.setChatSetting('renderCount', Number(e.target.value))} className="w-[140px]" /><span className="w-9 text-right font-mono-ui text-[10.5px]">{cs.renderCount}</span></div>
-                                <div className="inset-row"><span className={rowLbl}>{t('st.fontSize')}</span><input type="range" min={12} max={18} step={0.5} value={cs.fontSize} onChange={(e) => s.setChatSetting('fontSize', Number(e.target.value))} className="w-[140px]" /><span className="w-9 text-right font-mono-ui text-[10.5px]">{cs.fontSize}</span></div>
-                                <div className="inset-row"><span className={rowLbl}>{t('st.showFloorNum')}</span>{sw(cs.showFloorNum, () => s.setChatSetting('showFloorNum', !cs.showFloorNum))}</div>
-                                <div className="inset-row"><span className={rowLbl}>{t('st.autoParseThink')}</span>{sw(cs.autoParseThink, () => s.setChatSetting('autoParseThink', !cs.autoParseThink))}</div>
-                                <div className="inset-row"><span className={rowLbl}>{t('st.autoExpandThink')}</span>{sw(cs.autoExpandThink, () => s.setChatSetting('autoExpandThink', !cs.autoExpandThink))}</div>
-                                <div className="inset-row"><span className={rowLbl}>{t('st.confirmDelete')}</span>{sw(cs.confirmDelete, () => s.setChatSetting('confirmDelete', !cs.confirmDelete))}</div>
+                                <div className="inset-row"><span className={rowLbl}>{t('st.renderCount')}</span><input type="range" min={5} max={200} step={5} value={cs.renderCount} onChange={(e) => s.setChatSetting('renderCount', Number(e.target.value))} aria-label={t('st.renderCount')} className="w-[140px]" /><span className="w-9 text-right font-mono-ui text-[10.5px]">{cs.renderCount}</span></div>
+                                <div className="inset-row"><span className={rowLbl}>{t('st.fontSize')}</span><input type="range" min={12} max={18} step={0.5} value={cs.fontSize} onChange={(e) => s.setChatSetting('fontSize', Number(e.target.value))} aria-label={t('st.fontSize')} className="w-[140px]" /><span className="w-9 text-right font-mono-ui text-[10.5px]">{cs.fontSize}</span></div>
+                                <div className="inset-row"><span className={rowLbl}>{t('st.showFloorNum')}</span>{sw(cs.showFloorNum, () => s.setChatSetting('showFloorNum', !cs.showFloorNum), t('st.showFloorNum'))}</div>
+                                <div className="inset-row"><span className={rowLbl}>{t('st.autoParseThink')}</span>{sw(cs.autoParseThink, () => s.setChatSetting('autoParseThink', !cs.autoParseThink), t('st.autoParseThink'))}</div>
+                                <div className="inset-row"><span className={rowLbl}>{t('st.autoExpandThink')}</span>{sw(cs.autoExpandThink, () => s.setChatSetting('autoExpandThink', !cs.autoExpandThink), t('st.autoExpandThink'))}</div>
+                                <div className="inset-row"><span className={rowLbl}>{t('st.confirmDelete')}</span>{sw(cs.confirmDelete, () => s.setChatSetting('confirmDelete', !cs.confirmDelete), t('st.confirmDelete'))}</div>
                             </div>
                         )}
                         {s.settingsTab === 'appearance' && <StAppearanceSection />}
@@ -2292,9 +2584,10 @@ function StAppearanceSection() {
                     rows={4}
                     value={cssShown}
                     placeholder={t('st.customCss.ph')}
+                    aria-label={t('st.customCss')}
                     onChange={(e) => setCssDraft(e.target.value)}
                     onBlur={saveCss}
-                    className="w-full select-text rounded-xl border border-[color:var(--border-hairline)] bg-[color:var(--bg-surface)] p-3 font-mono-ui text-[11.5px] text-[color:var(--fg-secondary)] outline-none"
+                    className="w-full select-text rounded-xl border border-[color:var(--border-hairline)] bg-[color:var(--bg-surface)] p-3 font-mono-ui text-[11.5px] text-[color:var(--fg-secondary)] outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                 />
             </div>
             {/* 全局氛围层:壁纸浓度 / 毛玻璃 —— power_user.ui_ambience 服务端槽 */}
@@ -2314,6 +2607,7 @@ function StAppearanceSection() {
                             <input
                                 type="range" min={min} max={max} step={step}
                                 value={s.uiAmbience[k]}
+                                aria-label={lbl}
                                 onChange={(e) => setAmb(pinAmbience(s.uiAmbience, k, Number(e.target.value)))}
                                 className={`min-w-0 flex-1${pinned ? '' : ' opacity-60'}`}
                             />
@@ -2347,17 +2641,23 @@ function StAppearanceSection() {
 function SettingsSheet() {
     const { t } = useI18n();
     const s = useShell();
+    const dialogRef = useRef<HTMLDivElement>(null);
+    useOverlayModalFocus({
+        open: s.settingsOpen,
+        rootRef: dialogRef,
+        fallbackLabels: [t('settings.title'), t('chrome.toggleSidebar'), t('mob.menu')],
+    });
     if (!s.settingsOpen) return null;
     return (
         <div className="fixed inset-0 z-[80] flex items-center justify-center p-6" style={{ background: 'rgba(0,0,0,0.58)', backdropFilter: 'blur(4px)' }} onClick={s.closeSettings}>
-            <div className="flex h-[540px] w-full max-w-[760px] flex-row overflow-hidden rounded-2xl" style={{ background: 'var(--bg-workbench)', boxShadow: 'var(--shadow-float)' }} onClick={(e) => e.stopPropagation()}>
+            <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={t('settings.title')} tabIndex={-1} className="flex h-[540px] w-full max-w-[760px] flex-row overflow-hidden rounded-2xl" style={{ background: 'var(--bg-workbench)', boxShadow: 'var(--shadow-float)' }} onClick={(e) => e.stopPropagation()}>
                 <aside className="flex w-[192px] shrink-0 flex-col border-r border-[color:var(--border-hairline)]" style={{ background: 'var(--bg-sidebar)' }}>
                     <div className="flex h-12 shrink-0 items-center px-4"><span className="heading-tight text-[13.5px] font-semibold text-[color:var(--fg-primary)]">{t('settings.title')}</span></div>
                     <div className="flex flex-col gap-0.5 overflow-y-auto px-2 pb-4">
                         {SETTINGS_TABS.map((tb) => {
                             const act = s.settingsTab === tb.id;
                             return (
-                                <button key={tb.id} className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors" style={act ? { background: 'var(--bg-active)', color: 'var(--fg-primary)' } : { color: 'var(--fg-secondary)' }} onClick={() => s.setSettingsTab(tb.id)}>
+                                <button key={tb.id} aria-pressed={act} className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors" style={act ? { background: 'var(--bg-active)', color: 'var(--fg-primary)' } : { color: 'var(--fg-secondary)' }} onClick={() => s.setSettingsTab(tb.id)}>
                                     <span style={{ color: act ? 'var(--fg-primary)' : 'var(--fg-muted)' }}><Icon name={tb.icon} size={17} active={act} /></span>
                                     <span>{t(`st.${tb.id}`)}</span>
                                 </button>
@@ -2368,7 +2668,7 @@ function SettingsSheet() {
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                     <div className="flex h-12 shrink-0 items-center justify-between border-b border-[color:var(--border-hairline)] px-5">
                         <span className="heading-tight text-[13.5px] font-semibold text-[color:var(--fg-primary)]">{t(`st.${s.settingsTab}`)}</span>
-                        <button className="ghost-btn h-7 w-7" onClick={s.closeSettings}><Icon name="x" size={15} /></button>
+                        <button className="ghost-btn h-7 w-7" aria-label={t('wb.close')} onClick={s.closeSettings}><Icon name="x" size={15} /></button>
                     </div>
                     <div className={`min-h-0 flex-1 select-text overflow-y-auto p-5${s.settingsTab === 'api' ? ' flex flex-col' : ''}`}>
                         <SettingsTabContent />
@@ -2384,9 +2684,36 @@ function SettingsSheet() {
 function MobileSettingsSheet() {
     const { t } = useI18n();
     const s = useShell();
+    const dialogRef = useRef<HTMLDivElement>(null);
+    useOverlayModalFocus({
+        open: s.settingsOpen,
+        rootRef: dialogRef,
+        fallbackLabels: [t('mob.menu'), t('settings.title')],
+    });
+    const tabRowRef = useRef<HTMLDivElement>(null);
+    const [edgeCue, setEdgeCue] = useState({ left: false, right: false });
+    /* B10:390px 下六页签溢出横滚,尾签不可发现 —— 两端渐隐 + chevron
+       提示仍有内容;线索是 pointer-events:none/aria-hidden 的纯视觉
+       覆盖层,不遮控件,按钮本体留在 tab/读屏序;scroll 与布局变化
+       (ResizeObserver)都重算。 */
+    useLayoutEffect(() => {
+        if (!s.settingsOpen) return;
+        const el = tabRowRef.current;
+        if (!el) return;
+        const update = () => setEdgeCue(resolveScrollEdgeCue({
+            scrollLeft: el.scrollLeft,
+            clientWidth: el.clientWidth,
+            scrollWidth: el.scrollWidth,
+        }));
+        update();
+        el.addEventListener('scroll', update, { passive: true });
+        const ro = new ResizeObserver(update);
+        ro.observe(el);
+        return () => { el.removeEventListener('scroll', update); ro.disconnect(); };
+    }, [s.settingsOpen]);
     if (!s.settingsOpen) return null;
     return (
-        <div className="absolute inset-0 z-[80] flex flex-col" style={{ background: 'var(--bg-workbench)' }}>
+        <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={t('settings.title')} tabIndex={-1} className="absolute inset-0 z-[80] flex flex-col" style={{ background: 'var(--bg-workbench)' }}>
             <header
                 className="flex h-12 shrink-0 items-center justify-between border-b px-3"
                 style={{ background: 'var(--bg-sidebar)', borderColor: 'var(--border-hairline)' }}
@@ -2394,25 +2721,36 @@ function MobileSettingsSheet() {
                 <button className="ghost-btn h-8 gap-1 px-2 text-[13px] font-medium" onClick={s.closeSettings}>
                     <Icon name="arrowLeft" size={16} /><span>{t('settings.title')}</span>
                 </button>
-                <button className="ghost-btn h-8 w-8" onClick={s.closeSettings}><Icon name="x" size={15} /></button>
+                <button className="ghost-btn h-8 w-8" aria-label={t('wb.close')} onClick={s.closeSettings}><Icon name="x" size={15} /></button>
             </header>
             <div
-                className="no-scrollbar flex shrink-0 items-center gap-1 overflow-x-auto border-b px-3 py-2"
+                className="relative shrink-0 border-b"
                 style={{ background: 'var(--bg-sidebar)', borderColor: 'var(--border-hairline)' }}
             >
-                {SETTINGS_TABS.map((tb) => {
-                    const act = s.settingsTab === tb.id;
-                    return (
-                        <button
-                            key={tb.id}
-                            className="shrink-0 rounded-lg px-2.5 py-1 text-[12px] font-medium"
-                            style={act ? { background: 'var(--bg-active)', color: 'var(--fg-primary)' } : { color: 'var(--fg-secondary)' }}
-                            onClick={() => s.setSettingsTab(tb.id)}
-                        >
-                            {t(`st.${tb.id}`)}
-                        </button>
-                    );
-                })}
+                <div ref={tabRowRef} className="no-scrollbar flex items-center gap-1 overflow-x-auto px-3 py-2">
+                    {SETTINGS_TABS.map((tb) => {
+                        const act = s.settingsTab === tb.id;
+                        return (
+                            <button
+                                key={tb.id}
+                                aria-pressed={act}
+                                className="shrink-0 rounded-lg px-2.5 py-1 text-[12px] font-medium"
+                                style={act ? { background: 'var(--bg-active)', color: 'var(--fg-primary)' } : { color: 'var(--fg-secondary)' }}
+                                onClick={() => s.setSettingsTab(tb.id)}
+                            >
+                                {t(`st.${tb.id}`)}
+                            </button>
+                        );
+                    })}
+                </div>
+                {edgeCue.left && (
+                    <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 w-6" style={{ background: 'linear-gradient(to right, var(--bg-sidebar), transparent)' }} />
+                )}
+                {edgeCue.right && (
+                    <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 flex w-8 items-center justify-end pr-1.5 text-[color:var(--fg-muted)]" style={{ background: 'linear-gradient(to left, var(--bg-sidebar) 30%, transparent)' }}>
+                        <Icon name="chevronRight" size={11} />
+                    </div>
+                )}
             </div>
             <div className={`min-h-0 flex-1 select-text overflow-y-auto p-4${s.settingsTab === 'api' ? ' flex flex-col' : ''}`}>
                 <SettingsTabContent />
